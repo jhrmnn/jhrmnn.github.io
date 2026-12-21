@@ -19,6 +19,8 @@ from zoneinfo import ZoneInfo
 import yaml
 from markupsafe import Markup
 
+import activitypub
+from common import load_ctx
 from render import finalize_doc, make_env, md_to_html
 
 BASE_URL = 'https://hrmnn.net'
@@ -171,6 +173,9 @@ def parse_post(path):
         # absolute URL lives below.
         'url': f'/notes/{segment}/',
         'canonical': f'{BASE_URL}/notes/{segment}/',
+        # The post's ActivityStreams Note (see activitypub.py), advertised from
+        # the page via <link rel="alternate">.
+        'note_url': f'{BASE_URL}/notes/{segment}/note.json',
         # Optional: a post with a title is an article, one without is a note (a
         # short, status-style post). The templates omit p-name when absent so
         # microformats2 parsers treat it as a note. Sourced from `title:` front
@@ -201,8 +206,9 @@ def render_to(env, template_name, ctx, dest):
 def main(argv):
     p = argparse.ArgumentParser()
     p.add_argument('posts_dir', type=Path)
-    # The static context files are accepted (so the Makefile can pass $(CTX))
-    # but unused: blog pages only need constant author info.
+    # The static context files (data/*): blog pages only need constant author
+    # info, but the ActivityPub actor takes its summary and profile links from
+    # cv.yaml.
     p.add_argument('ctx', nargs='*', type=Path)
     p.add_argument('--generated')
     p.add_argument('-o', dest='outdir', type=Path, required=True)
@@ -236,7 +242,9 @@ def main(argv):
         {'posts': posts, 'settings': settings},
         a.outdir / 'notes' / 'index.html',
     )
-    print(f'rendered {len(posts)} post(s) + blog index', file=sys.stderr)
+    # The same posts as ActivityPub documents, plus the actor (see activitypub.py).
+    activitypub.write_all(posts, load_ctx(a.ctx), a.outdir)
+    print(f'rendered {len(posts)} post(s) + blog index + ActivityPub', file=sys.stderr)
 
 
 if __name__ == '__main__':

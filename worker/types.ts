@@ -1,0 +1,59 @@
+export interface Env {
+  ASSETS: Fetcher;
+  DB: D1Database;
+  AP_PRIVATE_KEY: string;
+  GITHUB_WEBHOOK_SECRET: string;
+  // Optional: how many deliveries one run may send. The default stays under the
+  // Workers Free limit of 50 outbound requests per invocation.
+  DELIVERY_BATCH?: string;
+}
+
+export const AS_CONTEXT = 'https://www.w3.org/ns/activitystreams';
+export const AS_PUBLIC = 'https://www.w3.org/ns/activitystreams#Public';
+export const AP_CONTENT_TYPE = 'application/activity+json';
+export const USER_AGENT = 'hrmnn.net-activitypub/1.0 (+https://hrmnn.net)';
+
+export type Json = Record<string, any>;
+
+export function apJson(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': AP_CONTENT_TYPE },
+  });
+}
+
+// Read a JSON file from the deployed static site. The host is ignored by the
+// assets binding; only the path matters.
+export async function readAsset(env: Env, path: string): Promise<Json | null> {
+  const res = await env.ASSETS.fetch(new Request(`https://assets.invalid${path}`));
+  if (!res.ok) return null;
+  return res.json();
+}
+
+// The few facts about ourselves the Worker needs, read from the static actor
+// (ap/actor.json, written by activitypub.py) so they're defined in one place.
+export interface Self {
+  actor: string;
+  keyId: string;
+  inbox: string;
+  followers: string;
+}
+
+let cachedSelf: Promise<Self> | null = null;
+
+export function getSelf(env: Env): Promise<Self> {
+  cachedSelf ??= readAsset(env, '/ap/actor.json').then((a) => {
+    if (!a?.publicKey?.id) {
+      cachedSelf = null;
+      throw new Error('ap/actor.json missing or has no publicKey (commit ap_public.pem)');
+    }
+    return { actor: a.id, keyId: a.publicKey.id, inbox: a.inbox, followers: a.followers };
+  });
+  return cachedSelf;
+}
+
+export function idOf(x: unknown): string | undefined {
+  if (typeof x === 'string') return x;
+  if (x && typeof x === 'object' && typeof (x as Json).id === 'string') return (x as Json).id;
+  return undefined;
+}

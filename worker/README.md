@@ -1,0 +1,160 @@
+# hrmnn.net on Cloudflare, with ActivityPub
+
+The site is served by one Cloudflare Worker (`hrmnn-net`). It also makes the
+notes followable from Mastodon and the rest of the Fediverse as
+**`@hrmnn.net@hrmnn.net`**, without a bridge.
+
+## How it works
+
+Everything a Fediverse server *reads* is a static file, written by `make` from
+the same post records as the HTML (`activitypub.py`):
+
+| URL | What |
+|---|---|
+| `/.well-known/webfinger` | resolves `@hrmnn.net@hrmnn.net` to the actor |
+| `/ap/actor.json` | the actor (profile, avatar, public key) |
+| `/ap/outbox.json` | every post as a `Create` |
+| `/notes/<post>/note.json` | each post as a `Note`; its `url` is the page |
+
+`_site/_headers` gives these the ActivityPub content type. Each post page links
+its Note with `<link rel="alternate" type="application/activity+json">`, so
+pasting a page URL into Mastodon's search finds the post.
+
+The Worker code (`worker/`) handles only what can't be static, both of them
+messages:
+
+- **Receiving** (`POST /ap/inbox`): verifies the HTTP signature (draft-cavage
+  or RFC 9421), then handles `Follow` (store the follower, reply `Accept`),
+  `Undo` of a follow, and `Delete` of an account. Anything else (likes, boosts,
+  replies) is acknowledged and ignored.
+- **Sending**: after a deploy, *sync* compares the deployed `outbox.json` and
+  `actor.json` with what followers were last sent (D1 table `published`), then
+  queues a `Create` for a new post, an `Update` for an edited post or a changed
+  profile, and a `Delete` for a removed post. Each goes once to every distinct
+  follower inbox (a server's shared inbox covers all its users), signed with the
+  actor's key.
+
+What triggers sending: the `deploy` job runs in the GitHub environment
+`production`, so when it succeeds GitHub sends a `deployment_status` event. The
+repository webhook forwards that event to `POST /ap/hooks/github`, which checks
+GitHub's signature and runs sync right away. A cron trigger every 10 minutes
+retries failed deliveries with exponential backoff, for up to about 2.5 days. It
+also re-runs sync in case a webhook got lost. Sync is idempotent, so running it
+again sends nothing new.
+
+`GET /ap/followers` returns the follower count only, not the list.
+
+State lives in D1 (`worker/migrations/`): followers, what was announced, the
+delivery queue, and recently seen activity ids.
+
+## Setup (one-time, in this order)
+
+### 1. Move the hrmnn.net DNS zone to Cloudflare
+
+The Worker serves the apex domain, which requires the zone on Cloudflare. In the
+dashboard, add the site `hrmnn.net` (Free plan), let it import the existing
+records, then switch the nameservers at the registrar from Fastmail's to the two
+Cloudflare gives you.
+
+Before switching, check that the imported records include:
+
+- **Fastmail mail**: the `MX` records, the SPF `TXT`, and the DKIM `CNAME`s
+  (`fm1._domainkey` …). Without them, mail to @hrmnn.net stops.
+- **Bluesky**: the `TXT` record `_atproto.hrmnn.net` (`did=did:plc:…`). This is
+  what verifies the Bluesky handle `hrmnn.net`. If it's missing, the handle
+  shows as invalid. Copy it from Fastmail's DNS settings, or look it up with
+  `dig TXT _atproto.hrmnn.net` before switching.
+- Drop the old GitHub Pages `A`/`CNAME` records for `hrmnn.net`. The Worker
+  deploy creates its own record for the custom domain.
+
+### 2. Signing key
+
+```sh
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out ap_private.pem
+openssl pkey -in ap_private.pem -pubout -out ap_public.pem
+```
+
+Commit **`ap_public.pem`** at the repository root. It goes into the actor
+document. Keep **`ap_private.pem`** off the repository (it's gitignored). It
+becomes a Cloudflare secret in step 5.
+
+### 3. D1 database
+
+Dashboard → Storage & Databases → D1 → Create → name it
+`hrmnn-net-activitypub`. Put its id into `wrangler.toml` (`database_id`). The
+deploy job applies the migrations.
+
+### 4. Cloudflare API token
+
+The repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
+already exist for the PR previews. The token additionally needs:
+
+- *Account → Workers Scripts: Edit*
+- *Account → D1: Edit*
+- *Zone (hrmnn.net) → Workers Routes: Edit*
+
+The "Edit Cloudflare Workers" template plus D1 covers these.
+
+### 5. Merge, then set the Worker's secrets
+
+Merging deploys the Worker. Then, in the dashboard under Workers & Pages →
+`hrmnn-net` → Settings → Variables and Secrets, add two secrets:
+
+- `AP_PRIVATE_KEY`: the contents of `ap_private.pem`. Base64 of the file also
+  works, if pasting multiple lines is awkward.
+- `GITHUB_WEBHOOK_SECRET`: a random string, e.g. from `openssl rand -hex 32`.
+
+### 6. GitHub webhook
+
+Repository Settings → Webhooks → Add webhook:
+
+- Payload URL: `https://hrmnn.net/ap/hooks/github`
+- Content type: `application/json`
+- Secret: the same `GITHUB_WEBHOOK_SECRET`
+- Events: *Let me select individual events* → **Deployment statuses** only
+
+GitHub sends a `ping` right away, which should show a green tick.
+
+### 7. Turn off GitHub Pages
+
+Repository Settings → Pages → disable. Nothing deploys there anymore.
+
+## Checking it
+
+```sh
+curl -s 'https://hrmnn.net/.well-known/webfinger?resource=acct:hrmnn.net@hrmnn.net'
+curl -si https://hrmnn.net/ap/actor.json | head -5   # content-type: application/activity+json
+curl -s https://hrmnn.net/ap/followers                # {"totalItems":0,...}
+```
+
+Then search for `@hrmnn.net@hrmnn.net` on a Mastodon account and follow. The
+follow should be accepted within seconds, and the count at `/ap/followers`
+should go up. The next post you push shows up in that account's home timeline
+once the deploy finishes.
+
+The first sync (the first webhook, or the cron) only records the posts that
+already exist. Turning federation on doesn't re-post the archive.
+
+Logs: dashboard → `hrmnn-net` → Observability, or `npx wrangler tail`.
+
+## Local development
+
+```sh
+npm ci
+npm run typecheck && npm test           # tests run inside workerd, with a local D1
+make                                    # renders _site/ (ActivityPub files included)
+npx wrangler d1 migrations apply hrmnn-net-activitypub --local
+printf 'AP_PRIVATE_KEY="%s"\nGITHUB_WEBHOOK_SECRET="dev"\n' "$(base64 -w0 ap_private.pem)" > .dev.vars
+npx wrangler dev
+```
+
+## Limits and non-goals
+
+- Replies, likes and boosts aren't stored or shown on the site.
+- Outgoing requests are signed with draft-cavage only, which every server
+  accepts. Incoming requests can use either format.
+- One run sends at most 40 deliveries, under Workers Free's 50 outbound requests
+  per invocation. The rest go on the next run (cron). Set `DELIVERY_BATCH` as a
+  Worker variable on a paid plan to raise it.
+- A change to how posts render (template, Markdown) changes every Note, so
+  after such a change each post goes out once as an `Update`.

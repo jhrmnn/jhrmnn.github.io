@@ -29,10 +29,10 @@ POSTS = $(wildcard posts/*.md)
 # effect). Rebuilds when any post or shared template/script changes.
 notes: $(OUTDIR)/notes/index.html
 
-$(OUTDIR)/notes/index.html: posts.py render.py common.py $(POSTS) \
+$(OUTDIR)/notes/index.html: posts.py activitypub.py render.py common.py $(POSTS) \
 		templates/post.html.in templates/blog.html.in \
 		templates/_head.html templates/_footer.html \
-		styles.css $(BLDDIR)/favicon.png.b64 | $(OUTDIR)
+		styles.css $(BLDDIR)/favicon.png.b64 $(wildcard ap_public.pem) $(CTX) | $(OUTDIR)
 	./posts.py posts $(CTX) $(FLAGS) -o $(OUTDIR)
 
 # Refresh the data by crawling live sources; run on schedule/dispatch and on

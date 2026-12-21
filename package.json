@@ -1,0 +1,19 @@
+{
+  "name": "hrmnn-net-worker",
+  "private": true,
+  "description": "Cloudflare Worker: serves the static site and runs its ActivityPub inbox and delivery",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.1",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.1"
+  }
+}

@@ -3,3 +3,9 @@
 /_site/
 /fonts
 __pycache__/
+# Worker: the actor's private key and local secrets never get committed.
+# (ap_public.pem, the public half, is committed.)
+/ap_private.pem
+/.dev.vars
+/node_modules/
+/.wrangler/
