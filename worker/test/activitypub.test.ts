@@ -15,7 +15,7 @@ import {
   WEBHOOK_SECRET,
   World,
   cavageRequest,
-  note,
+  post,
   resetDb,
   rfc9421Request,
   rows,
@@ -155,8 +155,8 @@ describe('inbox', () => {
 });
 
 describe('sync', () => {
-  const post1 = note('2026-12-01-first', '<p>First');
-  const post2 = note('2026-12-02-second', '<p>Second');
+  const post1 = post('2026-12-01-first', '<p>First');
+  const post2 = post('2026-12-02-second', '<p>Second', { title: 'Second' });
 
   beforeEach(async () => {
     world.setPosts([post1]);
@@ -176,7 +176,7 @@ describe('sync', () => {
     expect(await deliverDue(world.env)).toEqual({ sent: 2, retrying: 0, dropped: 0 });
     expect(world.sent.map((s) => s.url).sort()).toEqual(['https://other.example/inbox', REMOTE_SHARED_INBOX]);
     for (const s of world.sent) {
-      expect(s.body).toMatchObject({ type: 'Create', id: `${post2.id}#create`, actor: SELF, object: post2 });
+      expect(s.body).toMatchObject({ type: 'Create', id: `${post2.note.id}#create`, actor: SELF, object: post2.note });
       expect(await verifyOutbound(s, selfKeys.publicKey)).toBe(true);
     }
   });
@@ -189,15 +189,16 @@ describe('sync', () => {
   });
 
   it('sends an edit as an Update whose id names the version', async () => {
-    world.setPosts([{ ...post1, content: '<p>First, edited', updated: '2026-12-03T10:00:00+01:00' }]);
+    world.setPosts([post('2026-12-01-first', '<p>First, edited', { updated: '2026-12-03T10:00:00+01:00' })]);
     expect(await sync(world.env)).toEqual({ create: 0, update: 1, delete: 0 });
-    world.setPosts([{ ...post1, content: '<p>First, edited again', updated: '2026-12-04T10:00:00+01:00' }]);
+    world.setPosts([post('2026-12-01-first', '<p>First, edited again', { updated: '2026-12-04T10:00:00+01:00' })]);
     expect(await sync(world.env)).toEqual({ create: 0, update: 1, delete: 0 });
     await deliverDue(world.env);
     const ids = [...new Set(world.sent.map((s) => s.body.id))];
     expect(ids).toHaveLength(2);
-    for (const id of ids) expect(id).toMatch(new RegExp(`^${post1.id}#update-[0-9a-f]{16}$`));
+    for (const id of ids) expect(id).toMatch(new RegExp(`^${post1.note.id}#update-[0-9a-f]{16}$`));
     expect(world.sent.every((s) => s.body.type === 'Update')).toBe(true);
+    expect(world.sent.at(-1)!.body.object).toMatchObject({ id: post1.note.id, content: '<p>First, edited again' });
   });
 
   it('sends a removed post as a Delete, once', async () => {
@@ -205,7 +206,16 @@ describe('sync', () => {
     expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 1 });
     expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
     await deliverDue(world.env);
-    expect(world.sent[0].body).toMatchObject({ type: 'Delete', object: { id: post1.id, type: 'Tombstone' } });
+    // The Note's files are gone with the post; the Delete still names it.
+    expect(world.sent[0].body).toMatchObject({ type: 'Delete', object: { id: post1.note.id, type: 'Tombstone' } });
+  });
+
+  it('waits for a Note that is not deployed yet, without losing the post', async () => {
+    world.setPosts([post2, post1]);
+    world.site.delete(new URL(post2.note.id).pathname);
+    expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
+    world.setPosts([post2, post1]);
+    expect(await sync(world.env)).toEqual({ create: 1, update: 0, delete: 0 });
   });
 
   it('sends a profile change as an Update of the actor', async () => {
@@ -221,7 +231,7 @@ describe('delivery', () => {
     world.setPosts([]);
     await sync(world.env);
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
-    world.setPosts([note('2026-12-05-new', '<p>New')]);
+    world.setPosts([post('2026-12-05-new', '<p>New')]);
     await sync(world.env);
   });
 
@@ -289,7 +299,7 @@ describe('GitHub webhook', () => {
     world.setPosts([]);
     await sync(world.env);
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
-    world.setPosts([note('2026-12-06-hooked', '<p>Hooked')]);
+    world.setPosts([post('2026-12-06-hooked', '<p>Hooked')]);
 
     expect((await hook('deployment_status', deployed('preview'))).status).toBe(204);
     expect((await hook('deployment_status', deployed('production', 'in_progress'))).status).toBe(204);

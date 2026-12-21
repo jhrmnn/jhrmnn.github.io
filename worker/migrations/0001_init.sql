@@ -9,14 +9,20 @@ CREATE TABLE followers (
   since INTEGER NOT NULL
 );
 
--- What has been announced to followers: one row per object (each post's Note,
--- and the actor itself) with a hash of the version last sent. Sync compares the
--- deployed static files against this to decide on Create, Update or Delete.
+-- What has been announced, per channel ('activitypub' today; e.g. 'atproto'
+-- later): one row per post record (notes/feed.json) and for the actor, with a
+-- hash of the record as last announced and `ref`, the channel's own id for it
+-- (the Note's id; for Bluesky it would be the post's at:// URI). Sync compares
+-- the deployed records against this to decide on Create, Update or Delete; ref
+-- is what a Delete names once the post's files are gone.
 CREATE TABLE published (
-  id TEXT PRIMARY KEY,
+  channel TEXT NOT NULL,
+  id TEXT NOT NULL,
+  ref TEXT NOT NULL,
   hash TEXT NOT NULL,
   deleted INTEGER NOT NULL DEFAULT 0,
-  changed_at INTEGER NOT NULL
+  changed_at INTEGER NOT NULL,
+  PRIMARY KEY (channel, id)
 );
 
 -- Outgoing activities, kept while any delivery of them is pending.

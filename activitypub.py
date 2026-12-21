@@ -1,10 +1,10 @@
 """The site's ActivityPub documents, written as static files at build time.
 
 Everything a remote server *reads* is a build artifact: the actor, WebFinger,
-the outbox and one Note per post. Each is a serialization of the same records
-the HTML is rendered from, so the two can't drift. The Worker (worker/) handles
-only what can't be static: receiving messages at the inbox and sending
-Create/Update/Delete to followers when these files change.
+the outbox and one Note per post. Notes are derived from the protocol-neutral
+post records (post.json, see posts.py), the same records the HTML pages show.
+The Worker (worker/) handles only what can't be static: receiving messages at
+the inbox and sending Create/Update/Delete to followers when the records change.
 
 A post's Note lives next to its page at notes/<segment>/note.json. The page
 advertises it with <link rel="alternate" type="application/activity+json">, so
@@ -16,6 +16,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from render import md_to_html
 
@@ -39,6 +40,7 @@ PUBLIC_KEY_PATH = Path('ap_public.pem')
 PROFILE_FIELDS = ['URL', 'GitHub', 'Bluesky', 'ORCID']
 FIELD_LABELS = {'URL': 'Website'}
 
+# Lines for _site/_headers (written by posts.py).
 HEADERS = f"""\
 /ap/*.json
   Content-Type: {AP_CONTENT_TYPE}
@@ -52,26 +54,27 @@ HEADERS = f"""\
 """
 
 
-def note(post):
-    """The AS2 Note for a post. Its `id` is the static note.json; `url` is the
-    human page, which is what Mastodon links to. A title, when present, leads
-    the content, since a Note has no title field of its own."""
-    content = str(post['content_html'])
-    if post['title']:
-        content = f'<p><strong>{post["title"]}</strong></p>\n{content}'
+def note(record):
+    """The AS2 Note for a post record (a JSON Feed item, see posts.py). Its `id`
+    is the static note.json the record links to; `url` is the human page, which
+    is what Mastodon links to. A title, when present, leads the content, since a
+    Note has no title field of its own."""
+    content = record['content_html']
+    if record.get('title'):
+        content = f'<p><strong>{record["title"]}</strong></p>\n{content}'
     obj = {
         '@context': AS_CONTEXT,
-        'id': post['note_url'],
+        'id': record['_activitypub']['note'],
         'type': 'Note',
         'attributedTo': ACTOR_URL,
-        'url': post['canonical'],
+        'url': record['url'],
         'content': content,
-        'published': post['datetime'],
+        'published': record['date_published'],
         'to': [AS_PUBLIC],
         'cc': [FOLLOWERS_URL],
     }
-    if post['updated']:
-        obj['updated'] = post['updated']
+    if record.get('date_modified'):
+        obj['updated'] = record['date_modified']
     return obj
 
 
@@ -168,11 +171,17 @@ def write_json(obj, dest):
     dest.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
 
-def write_all(posts, ctx, outdir):
-    """Write every ActivityPub document for `posts` (newest first) under `outdir`."""
-    notes = [note(p) for p in posts]
-    for post, obj in zip(posts, notes):
-        write_json(obj, outdir / 'notes' / post['segment'] / 'note.json')
+def site_path(url):
+    """Where the file for one of our absolute URLs lives under the output dir."""
+    return urlsplit(url).path.lstrip('/')
+
+
+def write_all(records, ctx, outdir):
+    """Write every ActivityPub document for the post `records` (newest first)
+    under `outdir`."""
+    notes = [note(r) for r in records]
+    for obj in notes:
+        write_json(obj, outdir / site_path(obj['id']))
     write_json(outbox(notes), outdir / 'ap' / 'outbox.json')
     if PUBLIC_KEY_PATH.exists():
         pem = PUBLIC_KEY_PATH.read_text().strip() + '\n'
@@ -181,4 +190,3 @@ def write_all(posts, ctx, outdir):
         print(f'warning: {PUBLIC_KEY_PATH} missing; actor has no publicKey', file=sys.stderr)
     write_json(actor(ctx, pem), outdir / 'ap' / 'actor.json')
     write_json(webfinger(), outdir / '.well-known' / 'webfinger')
-    (outdir / '_headers').write_text(HEADERS)

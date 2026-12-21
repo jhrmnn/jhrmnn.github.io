@@ -1,17 +1,24 @@
-// Announce changes to followers. Compares what's deployed (ap/outbox.json and
-// ap/actor.json, written at build time) against what was last announced
-// (the `published` table) and queues the difference:
+// Announce changes to followers. The source of truth is the post records in
+// notes/feed.json (one JSON Feed item per post, built with the site; see
+// posts.py). Sync compares the deployed records, plus the actor profile, with
+// what was last announced (the `published` table) and queues the difference:
 //
-//   a Note that wasn't announced yet   -> Create
-//   a Note or the actor that changed   -> Update
-//   a Note that's no longer deployed   -> Delete
+//   a post that wasn't announced yet    -> Create of its Note
+//   a post or the profile that changed  -> Update
+//   a post that's no longer deployed    -> Delete
 //
+// The Note itself (notes/<post>/note.json) is only read when it has to be sent.
 // Sync takes no input and is idempotent, so it's safe to run on every deploy
 // webhook and again from the cron: running it twice queues nothing new.
+//
+// `published` is keyed by channel so another one (e.g. Bluesky) can track the
+// same records independently.
 
 import { queueForFollowers } from './delivery';
 import { sha256, toHex } from './keys';
 import { AS_CONTEXT, AS_PUBLIC, Env, Json, getSelf, readAsset } from './types';
+
+const CHANNEL = 'activitypub';
 
 export interface SyncReport {
   baseline?: number;
@@ -20,45 +27,58 @@ export interface SyncReport {
   delete: number;
 }
 
+interface Wanted {
+  hash: string; // of the source record
+  ref: string; // the ActivityPub object's id
+  load: () => Promise<Json | null>; // the object to send
+}
+
 async function hashOf(obj: Json): Promise<string> {
   return toHex(await sha256(JSON.stringify(obj))).slice(0, 16);
 }
 
 export async function sync(env: Env): Promise<SyncReport> {
   const self = await getSelf(env);
-  const [outbox, actor] = await Promise.all([
-    readAsset(env, '/ap/outbox.json'),
+  const [feed, actor] = await Promise.all([
+    readAsset(env, '/notes/feed.json'),
     readAsset(env, '/ap/actor.json'),
   ]);
-  if (!outbox || !actor) throw new Error('ap/outbox.json or ap/actor.json not deployed');
+  if (!feed || !actor) throw new Error('notes/feed.json or ap/actor.json not deployed');
 
-  const objects = new Map<string, Json>();
-  for (const item of outbox.orderedItems ?? []) {
-    if (item?.object?.id) objects.set(item.object.id, item.object);
+  // What followers should have: every post record, and the profile.
+  const wanted = new Map<string, Wanted>();
+  for (const record of feed.items ?? []) {
+    const note = record?._activitypub?.note;
+    if (typeof record?.id !== 'string' || typeof note !== 'string') continue;
+    wanted.set(record.id, {
+      hash: await hashOf(record),
+      ref: note,
+      load: () => readAsset(env, new URL(note).pathname),
+    });
   }
-  objects.set(self.actor, actor);
-  const hashes = new Map<string, string>();
-  for (const [id, obj] of objects) hashes.set(id, await hashOf(obj));
+  wanted.set(self.actor, { hash: await hashOf(actor), ref: self.actor, load: async () => actor });
 
   const now = Date.now();
-  const { results: rows } = await env.DB.prepare('SELECT id, hash, deleted FROM published')
-    .all<{ id: string; hash: string; deleted: number }>();
+  const { results: rows } = await env.DB.prepare(
+    'SELECT id, ref, hash, deleted FROM published WHERE channel = ?1',
+  ).bind(CHANNEL).all<{ id: string; ref: string; hash: string; deleted: number }>();
   const known = new Map(rows.map((r) => [r.id, r]));
-  const record = (id: string, hash: string, deleted = 0) =>
+  const record = (id: string, ref: string, hash: string, deleted = 0) =>
     env.DB.prepare(
-      `INSERT INTO published (id, hash, deleted, changed_at) VALUES (?1, ?2, ?3, ?4)
-       ON CONFLICT (id) DO UPDATE SET hash = ?2, deleted = ?3, changed_at = ?4`,
-    ).bind(id, hash, deleted, now);
+      `INSERT INTO published (channel, id, ref, hash, deleted, changed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+       ON CONFLICT (channel, id) DO UPDATE SET ref = ?3, hash = ?4, deleted = ?5, changed_at = ?6`,
+    ).bind(CHANNEL, id, ref, hash, deleted, now);
 
   // First run: everything already on the site counts as announced, so turning
   // federation on doesn't re-post the archive.
-  const baseline = await env.DB.prepare("SELECT value FROM meta WHERE key = 'baseline'").first();
+  const baselineKey = `baseline:${CHANNEL}`;
+  const baseline = await env.DB.prepare('SELECT value FROM meta WHERE key = ?1').bind(baselineKey).first();
   if (!baseline) {
     await env.DB.batch([
-      ...[...hashes].map(([id, hash]) => record(id, hash)),
-      env.DB.prepare("INSERT INTO meta (key, value) VALUES ('baseline', ?1)").bind(new Date(now).toISOString()),
+      ...[...wanted].map(([id, w]) => record(id, w.ref, w.hash)),
+      env.DB.prepare('INSERT INTO meta (key, value) VALUES (?1, ?2)').bind(baselineKey, new Date(now).toISOString()),
     ]);
-    return { baseline: objects.size, create: 0, update: 0, delete: 0 };
+    return { baseline: wanted.size, create: 0, update: 0, delete: 0 };
   }
 
   const report: SyncReport = { create: 0, update: 0, delete: 0 };
@@ -66,15 +86,20 @@ export async function sync(env: Env): Promise<SyncReport> {
   const announce = (activity: Json) => statements.push(...queueForFollowers(env, activity, now));
   const addressing = { to: [AS_PUBLIC], cc: [self.followers] };
 
-  for (const [id, obj] of objects) {
-    const hash = hashes.get(id)!;
+  for (const [id, w] of wanted) {
     const row = known.get(id);
-    if (row && !row.deleted && row.hash === hash) continue;
+    if (row && !row.deleted && row.hash === w.hash) continue;
+    const obj = await w.load();
+    if (!obj) {
+      // Not recorded, so the next sync tries again.
+      console.log(`sync: ${w.ref} not deployed; skipping ${id}`);
+      continue;
+    }
     const isNew = !row || row.deleted;
     if (isNew && id !== self.actor) {
       announce({
         '@context': AS_CONTEXT,
-        id: `${id}#create`,
+        id: `${w.ref}#create`,
         type: 'Create',
         actor: self.actor,
         published: obj.published,
@@ -87,7 +112,7 @@ export async function sync(env: Env): Promise<SyncReport> {
       // retries of the same edit reuse one.
       announce({
         '@context': AS_CONTEXT,
-        id: `${id}#update-${hash}`,
+        id: `${w.ref}#update-${w.hash}`,
         type: 'Update',
         actor: self.actor,
         ...(obj.updated ? { published: obj.updated } : {}),
@@ -96,20 +121,20 @@ export async function sync(env: Env): Promise<SyncReport> {
       });
       report.update++;
     }
-    statements.push(record(id, hash));
+    statements.push(record(id, w.ref, w.hash));
   }
 
   for (const row of rows) {
-    if (row.deleted || objects.has(row.id)) continue;
+    if (row.deleted || wanted.has(row.id)) continue;
     announce({
       '@context': AS_CONTEXT,
-      id: `${row.id}#delete`,
+      id: `${row.ref}#delete`,
       type: 'Delete',
       actor: self.actor,
       ...addressing,
-      object: { id: row.id, type: 'Tombstone' },
+      object: { id: row.ref, type: 'Tombstone' },
     });
-    statements.push(record(row.id, row.hash, 1));
+    statements.push(record(row.id, row.ref, row.hash, 1));
     report.delete++;
   }
 

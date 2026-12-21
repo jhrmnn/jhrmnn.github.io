@@ -9,6 +9,8 @@ Jinja environment and output normalisation from `render.py` so blog pages come
 out identical in style to the rest of the site.
 """
 import argparse
+import html
+import json
 import re
 import subprocess
 import sys
@@ -20,7 +22,7 @@ import yaml
 from markupsafe import Markup
 
 import activitypub
-from common import load_ctx
+from common import load_ctx, strip_html
 from render import finalize_doc, make_env, md_to_html
 
 BASE_URL = 'https://hrmnn.net'
@@ -29,6 +31,16 @@ BULLET_RE = re.compile(r'[-*]\s')
 ORDERED_RE = re.compile(r'\d+\.\s')
 ORDERED_PREFIX_RE = re.compile(r'^\d+\.\s*')
 TRAILING_BREAKS_RE = re.compile(r'(?:<br>)+$')
+BLOCK_START_RE = re.compile(r'<(?:p|h\d|blockquote|ul|ol)\b[^>]*>')
+FEED_URL = f'{BASE_URL}/notes/feed.json'
+AUTHOR = {'name': 'Jan Hermann', 'url': BASE_URL, 'avatar': f'{BASE_URL}/profile-pic-web.png'}
+FEED_HEADERS = """\
+/notes/feed.json
+  Content-Type: application/feed+json
+  Access-Control-Allow-Origin: *
+/notes/*/post.json
+  Access-Control-Allow-Origin: *
+"""
 
 
 def join_paragraph(lines):
@@ -166,16 +178,24 @@ def parse_post(path):
     title = meta.get('title')
     if title is None:
         title, body = extract_leading_title(body)
+    canonical = f'{BASE_URL}/notes/{segment}/'
+    content_html = md_blocks_to_html(body)
+    record = post_record(
+        canonical, title, content_html, published, updated, f'{canonical}note.json'
+    )
     return {
+        # The protocol-neutral record (post.json). The fields below repeat its
+        # values for the page templates, plus display-only ones.
+        'record': record,
         'segment': segment,
         # Relative permalink for in-page links and u-url, so navigation works on
         # any deployment (production, Cloudflare preview, local); the canonical
         # absolute URL lives below.
         'url': f'/notes/{segment}/',
-        'canonical': f'{BASE_URL}/notes/{segment}/',
+        'canonical': canonical,
         # The post's ActivityStreams Note (see activitypub.py), advertised from
         # the page via <link rel="alternate">.
-        'note_url': f'{BASE_URL}/notes/{segment}/note.json',
+        'note_url': record['_activitypub']['note'],
         # Optional: a post with a title is an article, one without is a note (a
         # short, status-style post). The templates omit p-name when absent so
         # microformats2 parsers treat it as a note. Sourced from `title:` front
@@ -193,8 +213,58 @@ def parse_post(path):
         'updated_display': (
             datetime.fromisoformat(updated).strftime('%-d %B %Y') if updated else None
         ),
-        'content_html': Markup(md_blocks_to_html(body)),
+        'content_html': Markup(content_html),
     }
+
+
+def html_to_text(content_html):
+    """Plain text of a post's HTML, for channels that don't take HTML (e.g. a
+    Bluesky post): block starts become paragraph breaks, list items dashes,
+    <br> a newline."""
+    text = re.sub(r'<br\s*/?>', '\n', content_html)
+    text = BLOCK_START_RE.sub('\n\n', text)
+    text = re.sub(r'<li\b[^>]*>', '\n- ', text)
+    text = html.unescape(strip_html(text))
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
+
+
+def post_record(canonical, title, content_html, published, updated, note_url):
+    """A post as a protocol-neutral record, written to notes/<segment>/post.json
+    and collected in notes/feed.json. Every published form derives from it: the
+    page, the ActivityPub Note (activitypub.py), and any later channel such as
+    Bluesky. The Worker announces changes by comparing these records.
+
+    Shaped as a JSON Feed 1.1 item (https://jsonfeed.org/version/1.1), so the
+    collection doubles as a feed for readers. What only one channel needs goes
+    in an underscore extension, as JSON Feed allows."""
+    record = {'id': canonical, 'url': canonical}
+    if title:
+        record['title'] = title
+    record['content_html'] = content_html
+    record['content_text'] = html_to_text(content_html)
+    record['date_published'] = published
+    if updated:
+        record['date_modified'] = updated
+    record['_activitypub'] = {'note': note_url}
+    return record
+
+
+def feed(records):
+    """notes/feed.json: every post record, newest first, as a JSON Feed."""
+    return {
+        'version': 'https://jsonfeed.org/version/1.1',
+        'title': 'Jan Hermann · Notes',
+        'home_page_url': f'{BASE_URL}/notes/',
+        'feed_url': FEED_URL,
+        'language': 'en',
+        'authors': [AUTHOR],
+        'items': records,
+    }
+
+
+def write_json(obj, dest):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
 
 def render_to(env, template_name, ctx, dest):
@@ -242,9 +312,15 @@ def main(argv):
         {'posts': posts, 'settings': settings},
         a.outdir / 'notes' / 'index.html',
     )
-    # The same posts as ActivityPub documents, plus the actor (see activitypub.py).
-    activitypub.write_all(posts, load_ctx(a.ctx), a.outdir)
-    print(f'rendered {len(posts)} post(s) + blog index + ActivityPub', file=sys.stderr)
+    # The neutral records, then what derives from them: the ActivityPub
+    # documents (plus the actor) and the content types that go with them.
+    records = [post['record'] for post in posts]
+    for post in posts:
+        write_json(post['record'], a.outdir / 'notes' / post['segment'] / 'post.json')
+    write_json(feed(records), a.outdir / 'notes' / 'feed.json')
+    activitypub.write_all(records, load_ctx(a.ctx), a.outdir)
+    (a.outdir / '_headers').write_text(FEED_HEADERS + activitypub.HEADERS)
+    print(f'rendered {len(posts)} post(s) + blog index + feed + ActivityPub', file=sys.stderr)
 
 
 if __name__ == '__main__':

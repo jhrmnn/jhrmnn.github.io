@@ -6,8 +6,15 @@ notes followable from Mastodon and the rest of the Fediverse as
 
 ## How it works
 
-Everything a Fediverse server *reads* is a static file, written by `make` from
-the same post records as the HTML (`activitypub.py`):
+Each post is first turned into a protocol-neutral record (`posts.py`): a
+[JSON Feed 1.1](https://www.jsonfeed.org/version/1.1/) item with the title,
+HTML and plain-text content, dates, and the URL of its ActivityPub form. It's
+written to `/notes/<post>/post.json`, and all of them together make
+`/notes/feed.json`, which is also an ordinary feed for feed readers. The page
+and every published form are derived from that record.
+
+Everything a Fediverse server *reads* is a static file, written by `make`
+(`activitypub.py`):
 
 | URL | What |
 |---|---|
@@ -27,12 +34,17 @@ messages:
   or RFC 9421), then handles `Follow` (store the follower, reply `Accept`),
   `Undo` of a follow, and `Delete` of an account. Anything else (likes, boosts,
   replies) is acknowledged and ignored.
-- **Sending**: after a deploy, *sync* compares the deployed `outbox.json` and
-  `actor.json` with what followers were last sent (D1 table `published`), then
-  queues a `Create` for a new post, an `Update` for an edited post or a changed
-  profile, and a `Delete` for a removed post. Each goes once to every distinct
-  follower inbox (a server's shared inbox covers all its users), signed with the
-  actor's key.
+- **Sending**: after a deploy, *sync* compares the deployed post records
+  (`feed.json`) and the profile (`actor.json`) with what was last announced.
+  It then queues a `Create` of the Note for a new post, an `Update` for an
+  edited post or a changed profile, and a `Delete` for a removed post. Each goes
+  once to every distinct follower inbox (a server's shared inbox covers all its
+  users), signed with the actor's key. The D1 table `published` keeps, per
+  channel (`activitypub`), each record's id, a hash of the version announced,
+  and the Note's id. That's enough to spot a change and to name a deleted post's
+  Note. No content is stored, since the deployed files hold the current version
+  and git holds the old ones. Another channel, e.g. Bluesky, would track the
+  same records under its own name.
 
 What triggers sending: the `deploy` job runs in the GitHub environment
 `production`, so when it succeeds GitHub sends a `deployment_status` event. The
@@ -156,5 +168,7 @@ npx wrangler dev
 - One run sends at most 40 deliveries, under Workers Free's 50 outbound requests
   per invocation. The rest go on the next run (cron). Set `DELIVERY_BATCH` as a
   Worker variable on a paid plan to raise it.
-- A change to how posts render (template, Markdown) changes every Note, so
-  after such a change each post goes out once as an `Update`.
+- A change to how post content renders (Markdown handling) changes every
+  record, so each post then goes out once as an `Update`. A change that only
+  affects the Note's shape (`activitypub.py`) isn't announced; servers see it
+  when they next fetch the Note.

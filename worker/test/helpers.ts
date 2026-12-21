@@ -37,19 +37,38 @@ export async function rsaKeyPair() {
 
 export type KeyPair = Awaited<ReturnType<typeof rsaKeyPair>>;
 
-export function note(slug: string, content: string, extra: Json = {}): Json {
-  return {
+export interface Post {
+  record: Json; // the item in notes/feed.json (posts.py)
+  note: Json; // notes/<slug>/note.json (activitypub.py)
+}
+
+// A post as the build writes it: its neutral record and the Note derived from it.
+export function post(slug: string, contentHtml: string, extra: { title?: string; updated?: string } = {}): Post {
+  const url = `https://hrmnn.net/notes/${slug}/`;
+  const published = '2026-12-01T10:00:00+01:00';
+  const record: Json = {
+    id: url,
+    url,
+    ...(extra.title ? { title: extra.title } : {}),
+    content_html: contentHtml,
+    content_text: contentHtml.replace(/<[^>]+>/g, ''),
+    date_published: published,
+    ...(extra.updated ? { date_modified: extra.updated } : {}),
+    _activitypub: { note: `${url}note.json` },
+  };
+  const note: Json = {
     '@context': 'https://www.w3.org/ns/activitystreams',
-    id: `https://hrmnn.net/notes/${slug}/note.json`,
+    id: `${url}note.json`,
     type: 'Note',
     attributedTo: SELF,
-    url: `https://hrmnn.net/notes/${slug}/`,
-    content,
-    published: '2026-12-01T10:00:00+01:00',
+    url,
+    content: extra.title ? `<p><strong>${extra.title}</strong></p>\n${contentHtml}` : contentHtml,
+    published,
     to: ['https://www.w3.org/ns/activitystreams#Public'],
     cc: ['https://hrmnn.net/ap/followers'],
-    ...extra,
+    ...(extra.updated ? { updated: extra.updated } : {}),
   };
+  return { record, note };
 }
 
 export function selfActor(publicPem: string, extra: Json = {}): Json {
@@ -113,13 +132,16 @@ export class World {
     });
   }
 
-  setPosts(notes: Json[]): void {
-    this.site.set('/ap/outbox.json', {
-      id: 'https://hrmnn.net/ap/outbox.json',
-      type: 'OrderedCollection',
-      totalItems: notes.length,
-      orderedItems: notes.map((n) => ({ id: `${n.id}#create`, type: 'Create', object: n })),
+  // A deploy with these posts: the feed, and each post's Note.
+  setPosts(posts: Post[]): void {
+    for (const path of [...this.site.keys()]) {
+      if (path.startsWith('/notes/')) this.site.delete(path);
+    }
+    this.site.set('/notes/feed.json', {
+      version: 'https://jsonfeed.org/version/1.1',
+      items: posts.map((p) => p.record),
     });
+    for (const p of posts) this.site.set(new URL(p.note.id).pathname, p.note);
   }
 
   install(): void {

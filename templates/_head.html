@@ -45,3 +45,4 @@
 {# ActivityPub discovery: a post page points at its Note, every other page at
     the actor. Mastodon follows this when someone searches for a page URL. -#}
 <link rel="alternate" type="application/activity+json" href="{{ ap_alternate | default('https://hrmnn.net/ap/actor.json') }}">
+<link rel="alternate" type="application/feed+json" title="Jan Hermann · Notes" href="https://hrmnn.net/notes/feed.json">
