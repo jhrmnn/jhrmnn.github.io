@@ -11,7 +11,9 @@ Each post is first turned into a protocol-neutral record (`posts.py`): a
 HTML and plain-text content, dates, and the URL of its ActivityPub form. It's
 written to `/notes/<post>/post.json`, and all of them together make
 `/notes/feed.json`, which is also an ordinary feed for feed readers. The page
-and every published form are derived from that record.
+and every published form are rendered from that record alone. The publication
+date is the filename's day, with the time of the first commit when that commit
+was on the same day, and otherwise midnight (e.g. for backfilled posts).
 
 Everything a Fediverse server *reads* is a static file, written by `make`
 (`activitypub.py`):

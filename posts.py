@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Render the blog: each `posts/YYYY-MM-DD-slug.md` into an h-entry permalink
-page at `notes/YYYY-MM-DD-slug/index.html`, plus an h-feed index at
-`notes/index.html`.
+"""Render the blog. Each `posts/YYYY-MM-DD-slug.md` becomes a post record
+(`notes/YYYY-MM-DD-slug/post.json`, all of them in `notes/feed.json`), and
+everything else is rendered from the records: an h-entry permalink page at
+`notes/YYYY-MM-DD-slug/index.html`, an h-feed index at `notes/index.html`, and
+the ActivityPub documents (activitypub.py).
 
 Emits IndieWeb microformats2 markup (h-card on the home page, h-entry here) so
 the notes are machine-readable to feed readers and other consumers. Reuses the
@@ -14,8 +16,9 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime, time
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -150,7 +153,21 @@ def git_dates(path):
     return out[-1], out[0]  # git log is newest-first: oldest, newest
 
 
+def publication_date(day, first_commit):
+    """When a post was published, as a full ISO-8601 timestamp. The day is the
+    one in the filename, which the author chose and the permalink carries. The
+    time comes from the first commit when that commit falls on the same day, so
+    a post committed as it's written gets its real time. A post committed on a
+    later day (backfilled, or not committed yet in local dev) gets midnight
+    Berlin time on its own day, rather than the day it happened to be committed."""
+    if first_commit and datetime.fromisoformat(first_commit).date() == day:
+        return first_commit
+    return datetime.combine(day, time(), ZoneInfo('Europe/Berlin')).isoformat()
+
+
 def parse_post(path):
+    """Read one `posts/YYYY-MM-DD-slug.md` into its post record (see
+    `post_record`). Everything else about the post derives from the record."""
     text = path.read_text()
     meta = {}
     body = text
@@ -161,59 +178,58 @@ def parse_post(path):
     if not m:
         sys.exit(f'error: post filename must be YYYY-MM-DD-slug.md: {path.name}')
     year, month, day, _slug = m.groups()
-    date = datetime(int(year), int(month), int(day))
-    # URL segment is the full filename stem (date + slug), e.g.
-    # 2026-05-05-consciousness, so the date lives in the permalink too.
-    segment = path.stem
-    # Timestamps come from git: the first commit is publication, the latest is
-    # the last edit. dt-published thus carries a real time (not just the
-    # filename's midnight) and, when a post has been committed more than once,
-    # dt-updated advertises a newer timestamp that drives the "updated" badge.
-    # Falls back to the filename date for an as-yet-uncommitted post (local dev).
+    # The permalink is the full filename stem (date + slug), e.g.
+    # /notes/2026-05-05-consciousness/, so the date lives in the URL too.
+    canonical = f'{BASE_URL}/notes/{path.stem}/'
+    # Timestamps come from git: the first commit pins the publication time (see
+    # publication_date), the latest is the last edit. When a post has been
+    # committed more than once, the edit time becomes date_modified, which
+    # drives the page's "updated" badge and an Update to followers.
     first_commit, last_commit = git_dates(path)
-    published = first_commit or date.strftime('%Y-%m-%d')
+    published = publication_date(date(int(year), int(month), int(day)), first_commit)
     updated = last_commit if first_commit and last_commit != first_commit else None
-    # An explicit `title:` in front matter wins; otherwise a leading level-1
-    # heading in the body is promoted to the title (and dropped from the body).
+    # Optional: a post with a title is an article, one without is a note (a
+    # short, status-style post). An explicit `title:` in front matter wins;
+    # otherwise a leading level-1 heading in the body is promoted to the title
+    # (and dropped from the body).
     title = meta.get('title')
     if title is None:
         title, body = extract_leading_title(body)
-    canonical = f'{BASE_URL}/notes/{segment}/'
-    content_html = md_blocks_to_html(body)
-    record = post_record(
-        canonical, title, content_html, published, updated, f'{canonical}note.json'
+    return post_record(
+        canonical, title, md_blocks_to_html(body), published, updated, f'{canonical}note.json'
     )
+
+
+def display_date(timestamp):
+    return datetime.fromisoformat(timestamp).strftime('%-d %B %Y')
+
+
+def page(record):
+    """What the page templates see for a post: the record's values, plus
+    display-only forms computed from them. Nothing here comes from anywhere
+    but the record."""
+    path = urlsplit(record['url']).path
     return {
-        # The protocol-neutral record (post.json). The fields below repeat its
-        # values for the page templates, plus display-only ones.
         'record': record,
-        'segment': segment,
+        'segment': path.strip('/').split('/')[-1],
         # Relative permalink for in-page links and u-url, so navigation works on
         # any deployment (production, Cloudflare preview, local); the canonical
-        # absolute URL lives below.
-        'url': f'/notes/{segment}/',
-        'canonical': canonical,
-        # The post's ActivityStreams Note (see activitypub.py), advertised from
-        # the page via <link rel="alternate">.
+        # absolute URL is next.
+        'url': path,
+        'canonical': record['url'],
+        # The post's ActivityStreams Note, advertised from the page via
+        # <link rel="alternate">.
         'note_url': record['_activitypub']['note'],
-        # Optional: a post with a title is an article, one without is a note (a
-        # short, status-style post). The templates omit p-name when absent so
-        # microformats2 parsers treat it as a note. Sourced from `title:` front
-        # matter or a leading level-1 heading (see above).
-        'title': title,
-        # dt-published timestamp (full ISO-8601 from git); the display string and
-        # the sort key stay on the filename date, which is the canonical day and
-        # already lives in the permalink.
-        'datetime': published,
-        'date_display': date.strftime('%-d %B %Y'),
-        'date': date,
-        # Full ISO-8601 (with time) so each subsequent edit is a distinct
-        # dt-updated value; None when the post hasn't been edited.
-        'updated': updated,
+        # The templates omit p-name when absent so microformats2 parsers treat
+        # the post as a note.
+        'title': record.get('title'),
+        'datetime': record['date_published'],
+        'date_display': display_date(record['date_published']),
+        'updated': record.get('date_modified'),
         'updated_display': (
-            datetime.fromisoformat(updated).strftime('%-d %B %Y') if updated else None
+            display_date(record['date_modified']) if record.get('date_modified') else None
         ),
-        'content_html': Markup(content_html),
+        'content_html': Markup(record['content_html']),
     }
 
 
@@ -292,11 +308,18 @@ def main(argv):
     )
     settings = {'now': now, 'generated': a.generated}
 
-    posts = sorted(
+    # First the records, newest first: they are the source for everything
+    # below. Then the pages, the feed and the ActivityPub documents (plus the
+    # actor), all derived from them, and the content types that go with them.
+    records = sorted(
         (parse_post(f) for f in a.posts_dir.glob('*.md')),
-        key=lambda x: x['date'],
+        key=lambda r: datetime.fromisoformat(r['date_published']),
         reverse=True,
     )
+    posts = [page(r) for r in records]
+    for post in posts:
+        write_json(post['record'], a.outdir / 'notes' / post['segment'] / 'post.json')
+    write_json(feed(records), a.outdir / 'notes' / 'feed.json')
 
     env = make_env('templates/post.html.in')  # HTML env, shared with the index
     for post in posts:
@@ -312,12 +335,7 @@ def main(argv):
         {'posts': posts, 'settings': settings},
         a.outdir / 'notes' / 'index.html',
     )
-    # The neutral records, then what derives from them: the ActivityPub
-    # documents (plus the actor) and the content types that go with them.
-    records = [post['record'] for post in posts]
-    for post in posts:
-        write_json(post['record'], a.outdir / 'notes' / post['segment'] / 'post.json')
-    write_json(feed(records), a.outdir / 'notes' / 'feed.json')
+
     activitypub.write_all(records, load_ctx(a.ctx), a.outdir)
     (a.outdir / '_headers').write_text(FEED_HEADERS + activitypub.HEADERS)
     print(f'rendered {len(posts)} post(s) + blog index + feed + ActivityPub', file=sys.stderr)
