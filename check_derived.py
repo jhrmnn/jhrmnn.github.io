@@ -26,6 +26,7 @@ from pathlib import Path
 import requests
 
 import reuse_data
+from common import title_key
 
 # Reference fields that identify a publication and must stay stable once
 # published. Volatile fields (cited_by is checked separately as a count; URL and
@@ -140,19 +141,25 @@ def check(old, new):  # noqa: C901
 
     # Google Scholar citations: titles append-only, counts only grow. Skip when
     # Scholar data is absent in the new run (Scholar unreachable), same as WoS.
+    # Pair titles by title_key: Scholar re-cases titles on its own ("Python
+    # Simulations of Chemistry" -> "Python simulations of chemistry"), which is
+    # not a removal.
     old_sc, new_sc = scholar_value(old), scholar_value(new)
     if new_sc:
-        removed('scholar citation', old_sc, new_sc)
+        new_by_key = {title_key(t): c for t, c in new_sc.items()}
         for title, count in old_sc.items():
-            if title in new_sc:
-                decreased(
-                    'scholar citation',
-                    title,
-                    count,
-                    new_sc[title],
-                    CITATION_ABS_TOL,
-                    CITATION_REL_TOL,
-                )
+            key = title_key(title)
+            if key not in new_by_key:
+                problems.append(f'scholar citation removed: {title}')
+                continue
+            decreased(
+                'scholar citation',
+                title,
+                count,
+                new_by_key[key],
+                CITATION_ABS_TOL,
+                CITATION_REL_TOL,
+            )
 
     return problems
 
