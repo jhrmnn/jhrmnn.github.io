@@ -293,48 +293,61 @@ jobs:
       # Notes first, so the pages that link to them never point at a missing one.
       - run: npx wrangler deploy -c worker/wrangler.toml
       - run: npx wrangler deploy
-  deploy-cloudflare:
-    # Per-PR preview on Cloudflare Pages: the static site only, to check visuals.
-    # Deliberately separate from the production Worker (deploy above), so a
-    # preview can never touch the follower database. This only ever runs for
-    # pull requests, so every deploy lands on a non-production branch and Pages
-    # serves it as a preview.
-    # Requires a Direct Upload Pages project named below and the repo secrets
-    # CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID. Secrets aren't exposed to
-    # PRs from forks, so previews only work for same-repo branches.
+  preview:
+    # Per-PR preview of the website: a Workers Preview of the hrmnn-net Worker
+    # (`wrangler preview`), to check visuals. Runs on the same runtime as
+    # production but never touches it: a Preview has its own URL and its own
+    # deployments, and production only changes through `wrangler deploy` on
+    # main. Only the site is previewed; the ActivityPub Worker (ap.hrmnn.net)
+    # isn't, so a preview can never reach the follower database. One Preview
+    # per PR, updated on every push and deleted when the PR closes
+    # (preview-cleanup.yaml). Secrets aren't exposed to PRs from forks, so
+    # previews only work for same-repo branches.
     if: ${{ !cancelled() && needs.render.result == 'success' && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     needs: render
     permissions:
       contents: read
       pull-requests: write
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: site
           path: _site
-      - id: deploy
-        uses: cloudflare/wrangler-action@v3
+      - uses: actions/setup-node@v4
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy _site --project-name=jhrmnngithubio --branch=${{ github.head_ref }}
-      # Post (or update in place) a single PR comment with the preview links,
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - id: preview
+        env:
+          NAME: pr-${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          out="$(npx wrangler preview --name "$NAME" --message "$SHA" --json)"
+          echo "$out"
+          url="$(printf '%s' "$out" | jq -er '.preview.urls[0]')"
+          echo "url=$url" >>"$GITHUB_OUTPUT"
+      # Post (or update in place) a single PR comment with the preview link,
       # identified by an HTML-comment marker. Uses the official github-script
-      # action rather than a third-party one. URLs are passed via env, not
+      # action rather than a third-party one. The URL is passed via env, not
       # string-interpolated into the script, to avoid any injection.
       - uses: actions/github-script@v7
         env:
-          ALIAS_URL: ${{ steps.deploy.outputs.pages-deployment-alias-url }}
-          DEPLOY_URL: ${{ steps.deploy.outputs.deployment-url }}
+          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+          SHA: ${{ github.event.pull_request.head.sha }}
         with:
           script: |
             const marker = '<!-- cloudflare-preview -->';
             const body = [
               marker,
-              `Cloudflare Pages preview: ${process.env.ALIAS_URL}`,
+              `Preview: ${process.env.PREVIEW_URL}`,
               '',
-              `Latest commit deploy: ${process.env.DEPLOY_URL}`,
+              `Updated for ${process.env.SHA.slice(0, 7)}.`,
             ].join('\n');
             const { owner, repo } = context.repo;
             const issue_number = context.issue.number;
