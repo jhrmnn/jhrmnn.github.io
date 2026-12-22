@@ -1,4 +1,4 @@
-// POST /ap/hooks/github: the repository's webhook for `deployment_status`
+// POST /hooks/github: the repository's webhook for `deployment_status`
 // events. When the `deploy` job (GitHub environment "production") succeeds,
 // the new static files are live, so sync and send right away. The payload is
 // only a trigger: sync reads the deployed files, not the event.

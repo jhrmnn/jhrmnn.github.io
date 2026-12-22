@@ -229,13 +229,18 @@ jobs:
         run: |
           poetry install --only main,test
           poetry run make check-cv
-      # The rendered site, for the production deploy and the PR previews.
-      # Hidden files matter: .well-known/webfinger is how Fediverse servers find
-      # the account.
+      # The rendered site, for the production deploy and the PR previews, and
+      # the federation host's files (social.hrmnn.net). Hidden files matter:
+      # .well-known/webfinger is how Fediverse servers find the account.
       - uses: actions/upload-artifact@v4
         with:
           name: site
           path: _site
+          include-hidden-files: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: social
+          path: _social
           include-hidden-files: true
   worker-test:
     # Typecheck the Worker (worker/) and run its tests inside the Workers runtime.
@@ -250,12 +255,12 @@ jobs:
       - run: npm run typecheck
       - run: npm test
   deploy:
-    # Production: the Cloudflare Worker serving hrmnn.net, i.e. the static site
-    # plus the ActivityPub inbox and delivery (worker/README.md). Applies any new
-    # D1 migrations first. The `production` environment makes GitHub emit a
-    # deployment_status event when this job succeeds; the repository webhook
-    # forwards it to the Worker, which then announces new, edited and removed
-    # posts to followers.
+    # Production, two Cloudflare Workers (worker/README.md): social.hrmnn.net,
+    # the ActivityPub documents plus inbox and delivery, after applying any new
+    # D1 migrations; and hrmnn.net, the static site. The `production`
+    # environment makes GitHub emit a deployment_status event when this job
+    # succeeds; the repository webhook forwards it to the social Worker, which
+    # then announces new, edited and removed posts to followers.
     if: >-
       !cancelled() &&
       needs.render.result == 'success' &&
@@ -275,12 +280,18 @@ jobs:
         with:
           name: site
           path: _site
+      - uses: actions/download-artifact@v4
+        with:
+          name: social
+          path: _social
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx wrangler d1 migrations apply hrmnn-net-activitypub --remote
+      - run: npx wrangler d1 migrations apply hrmnn-net-activitypub --remote -c worker/wrangler.toml
+      # Notes first, so the pages that link to them never point at a missing one.
+      - run: npx wrangler deploy -c worker/wrangler.toml
       - run: npx wrangler deploy
   deploy-cloudflare:
     # Per-PR preview on Cloudflare Pages: the static site only, to check visuals.

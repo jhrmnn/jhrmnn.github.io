@@ -1,1 +1,1 @@
-This is my personal web page, built with GitHub Actions and served by a Cloudflare Worker, which also makes the notes followable on the Fediverse as `@hrmnn.net@hrmnn.net` (see [worker/README.md](worker/README.md)).
+This is my personal web page, built with GitHub Actions and served by Cloudflare Workers. The notes are followable on the Fediverse as `@hrmnn.net@hrmnn.net`, served from `social.hrmnn.net` (see [worker/README.md](worker/README.md)).

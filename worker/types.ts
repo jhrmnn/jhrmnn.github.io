@@ -31,7 +31,7 @@ export async function readAsset(env: Env, path: string): Promise<Json | null> {
 }
 
 // The few facts about ourselves the Worker needs, read from the static actor
-// (ap/actor.json, written by activitypub.py) so they're defined in one place.
+// (/actor, written by activitypub.py) so they're defined in one place.
 export interface Self {
   actor: string;
   keyId: string;
@@ -42,10 +42,10 @@ export interface Self {
 let cachedSelf: Promise<Self> | null = null;
 
 export function getSelf(env: Env): Promise<Self> {
-  cachedSelf ??= readAsset(env, '/ap/actor.json').then((a) => {
+  cachedSelf ??= readAsset(env, '/actor').then((a) => {
     if (!a?.publicKey?.id) {
       cachedSelf = null;
-      throw new Error('ap/actor.json missing or has no publicKey (commit ap_public.pem)');
+      throw new Error('/actor missing or has no publicKey (commit ap_public.pem)');
     }
     return { actor: a.id, keyId: a.publicKey.id, inbox: a.inbox, followers: a.followers };
   });

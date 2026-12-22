@@ -7,7 +7,7 @@ import { clearKeyCache } from '../httpsig';
 import { bytesToB64 } from '../keys';
 import type { Env, Json } from '../types';
 
-export const SELF = 'https://hrmnn.net/ap/actor.json';
+export const SELF = 'https://social.hrmnn.net/actor';
 export const ALICE = 'https://remote.example/users/alice';
 export const ALICE_KEY = `${ALICE}#main-key`;
 export const ALICE_INBOX = `${ALICE}/inbox`;
@@ -38,13 +38,14 @@ export async function rsaKeyPair() {
 export type KeyPair = Awaited<ReturnType<typeof rsaKeyPair>>;
 
 export interface Post {
-  record: Json; // the item in notes/feed.json (posts.py)
-  note: Json; // notes/<slug>/note.json (activitypub.py)
+  record: Json; // the item in feed.json (posts.py)
+  note: Json; // /notes/<slug> (activitypub.py)
 }
 
 // A post as the build writes it: its neutral record and the Note derived from it.
 export function post(slug: string, contentHtml: string, extra: { title?: string; updated?: string } = {}): Post {
   const url = `https://hrmnn.net/notes/${slug}/`;
+  const noteId = `https://social.hrmnn.net/notes/${slug}`;
   const published = '2026-12-01T10:00:00+01:00';
   const record: Json = {
     id: url,
@@ -54,18 +55,18 @@ export function post(slug: string, contentHtml: string, extra: { title?: string;
     content_text: contentHtml.replace(/<[^>]+>/g, ''),
     date_published: published,
     ...(extra.updated ? { date_modified: extra.updated } : {}),
-    _activitypub: { note: `${url}note.json` },
+    _activitypub: { note: noteId },
   };
   const note: Json = {
     '@context': 'https://www.w3.org/ns/activitystreams',
-    id: `${url}note.json`,
+    id: noteId,
     type: 'Note',
     attributedTo: SELF,
     url,
     content: extra.title ? `<p><strong>${extra.title}</strong></p>\n${contentHtml}` : contentHtml,
     published,
     to: ['https://www.w3.org/ns/activitystreams#Public'],
-    cc: ['https://hrmnn.net/ap/followers'],
+    cc: ['https://social.hrmnn.net/followers'],
     ...(extra.updated ? { updated: extra.updated } : {}),
   };
   return { record, note };
@@ -77,9 +78,9 @@ export function selfActor(publicPem: string, extra: Json = {}): Json {
     type: 'Person',
     preferredUsername: 'hrmnn.net',
     name: 'Jan Hermann',
-    inbox: 'https://hrmnn.net/ap/inbox',
-    outbox: 'https://hrmnn.net/ap/outbox.json',
-    followers: 'https://hrmnn.net/ap/followers',
+    inbox: 'https://social.hrmnn.net/inbox',
+    outbox: 'https://social.hrmnn.net/outbox',
+    followers: 'https://social.hrmnn.net/followers',
     publicKey: { id: `${SELF}#main-key`, owner: SELF, publicKeyPem: publicPem },
     ...extra,
   };
@@ -118,7 +119,7 @@ export class World {
       AP_PRIVATE_KEY: self.privatePem,
       GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
     };
-    this.site.set('/ap/actor.json', selfActor(self.publicPem));
+    this.site.set('/actor', selfActor(self.publicPem));
     this.setPosts([]);
     this.remote.set(ALICE, {
       status: 200,
@@ -137,7 +138,7 @@ export class World {
     for (const path of [...this.site.keys()]) {
       if (path.startsWith('/notes/')) this.site.delete(path);
     }
-    this.site.set('/notes/feed.json', {
+    this.site.set('/feed.json', {
       version: 'https://jsonfeed.org/version/1.1',
       items: posts.map((p) => p.record),
     });
@@ -178,7 +179,7 @@ async function digest(body: string, name: 'SHA-256' | 'SHA-512' = 'SHA-256'): Pr
   return bytesToB64(await crypto.subtle.digest(name, new TextEncoder().encode(body)));
 }
 
-const INBOX_URL = 'https://hrmnn.net/ap/inbox';
+const INBOX_URL = 'https://social.hrmnn.net/inbox';
 
 // A request to our inbox signed draft-cavage style, as Mastodon sends them.
 export async function cavageRequest(
@@ -190,7 +191,7 @@ export async function cavageRequest(
   const body = JSON.stringify(activity);
   const date = (opts.date ?? new Date()).toUTCString();
   const values: Record<string, string> = {
-    '(request-target)': 'post /ap/inbox',
+    '(request-target)': 'post /inbox',
     host: 'hrmnn.net',
     date,
     digest: `SHA-256=${await digest(body)}`,

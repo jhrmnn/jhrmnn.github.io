@@ -196,7 +196,12 @@ def parse_post(path):
     if title is None:
         title, body = extract_leading_title(body)
     return post_record(
-        canonical, title, md_blocks_to_html(body), published, updated, f'{canonical}note.json'
+        canonical,
+        title,
+        md_blocks_to_html(body),
+        published,
+        updated,
+        activitypub.note_id(path.stem),
     )
 
 
@@ -298,6 +303,8 @@ def main(argv):
     p.add_argument('ctx', nargs='*', type=Path)
     p.add_argument('--generated')
     p.add_argument('-o', dest='outdir', type=Path, required=True)
+    # The federation host's files (social.hrmnn.net, see activitypub.py).
+    p.add_argument('--social-out', type=Path, required=True)
     a = p.parse_args(argv)
 
     now = (
@@ -336,8 +343,10 @@ def main(argv):
         a.outdir / 'notes' / 'index.html',
     )
 
-    activitypub.write_all(records, load_ctx(a.ctx), a.outdir)
-    (a.outdir / '_headers').write_text(FEED_HEADERS + activitypub.HEADERS)
+    activitypub.write_all(
+        records, load_ctx(a.ctx), a.outdir, a.social_out, a.outdir / 'notes' / 'feed.json'
+    )
+    (a.outdir / '_headers').write_text(FEED_HEADERS + activitypub.SITE_HEADERS)
     print(f'rendered {len(posts)} post(s) + blog index + feed + ActivityPub', file=sys.stderr)
 
 

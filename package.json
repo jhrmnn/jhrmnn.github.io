@@ -1,11 +1,10 @@
 {
   "name": "hrmnn-net-worker",
   "private": true,
-  "description": "Cloudflare Worker: serves the static site and runs its ActivityPub inbox and delivery",
+  "description": "Cloudflare Workers for hrmnn.net (static site) and social.hrmnn.net (ActivityPub)",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "dev": "wrangler dev -c worker/wrangler.toml",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

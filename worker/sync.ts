@@ -1,13 +1,13 @@
 // Announce changes to followers. The source of truth is the post records in
-// notes/feed.json (one JSON Feed item per post, built with the site; see
-// posts.py). Sync compares the deployed records, plus the actor profile, with
+// /feed.json (one JSON Feed item per post, built with the site and copied
+// here; see posts.py). Sync compares the deployed records, plus the actor profile, with
 // what was last announced (the `published` table) and queues the difference:
 //
 //   a post that wasn't announced yet    -> Create of its Note
 //   a post or the profile that changed  -> Update
 //   a post that's no longer deployed    -> Delete
 //
-// The Note itself (notes/<post>/note.json) is only read when it has to be sent.
+// The Note itself (/notes/<post>) is only read when it has to be sent.
 // Sync takes no input and is idempotent, so it's safe to run on every deploy
 // webhook and again from the cron: running it twice queues nothing new.
 //
@@ -40,10 +40,10 @@ async function hashOf(obj: Json): Promise<string> {
 export async function sync(env: Env): Promise<SyncReport> {
   const self = await getSelf(env);
   const [feed, actor] = await Promise.all([
-    readAsset(env, '/notes/feed.json'),
-    readAsset(env, '/ap/actor.json'),
+    readAsset(env, '/feed.json'),
+    readAsset(env, '/actor'),
   ]);
-  if (!feed || !actor) throw new Error('notes/feed.json or ap/actor.json not deployed');
+  if (!feed || !actor) throw new Error('/feed.json or /actor not deployed');
 
   // What followers should have: every post record, and the profile.
   const wanted = new Map<string, Wanted>();

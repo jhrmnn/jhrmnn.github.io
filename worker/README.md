@@ -1,8 +1,17 @@
 # hrmnn.net on Cloudflare, with ActivityPub
 
-The site is served by one Cloudflare Worker (`hrmnn-net`). It also makes the
-notes followable from Mastodon and the rest of the Fediverse as
-**`@hrmnn.net@hrmnn.net`**, without a bridge.
+Two Cloudflare Workers, deployed from this repository:
+
+- **`hrmnn-net`** serves the website at `hrmnn.net`. Static files only, no code
+  (`wrangler.toml` at the repository root).
+- **`hrmnn-net-social`** serves `social.hrmnn.net`, which makes the notes
+  followable from Mastodon and the rest of the Fediverse as
+  **`@hrmnn.net@hrmnn.net`**, without a bridge (`worker/wrangler.toml`).
+
+Federation has its own host so the website and the Fediverse account can move
+independently. Once someone follows, the actor's address is permanent (servers
+store the account under it), so it lives on a name that only has to keep
+serving ActivityPub, not the website.
 
 ## How it works
 
@@ -16,28 +25,36 @@ date is the filename's day, with the time of the first commit when that commit
 was on the same day, and otherwise midnight (e.g. for backfilled posts).
 
 Everything a Fediverse server *reads* is a static file, written by `make`
-(`activitypub.py`):
+(`activitypub.py`). The website gets only WebFinger; everything with an
+ActivityPub id is on `social.`, because servers only trust objects on the same
+host as their actor:
 
 | URL | What |
 |---|---|
-| `/.well-known/webfinger` | resolves `@hrmnn.net@hrmnn.net` to the actor |
-| `/ap/actor.json` | the actor (profile, avatar, public key) |
-| `/ap/outbox.json` | every post as a `Create` |
-| `/notes/<post>/note.json` | each post as a `Note`; its `url` is the page |
+| `hrmnn.net/.well-known/webfinger` | resolves `@hrmnn.net@hrmnn.net` to the actor |
+| `social.hrmnn.net/.well-known/webfinger` | the same file; Mastodon checks the actor's host too |
+| `social.hrmnn.net/actor` | the actor (profile, avatar, public key) |
+| `social.hrmnn.net/outbox` | every post as a `Create` |
+| `social.hrmnn.net/notes/<post>` | each post as a `Note`; its `url` is the page on `hrmnn.net` |
+| `social.hrmnn.net/feed.json` | a copy of `hrmnn.net/notes/feed.json`, read by sync |
 
-`_site/_headers` gives these the ActivityPub content type. Each post page links
-its Note with `<link rel="alternate" type="application/activity+json">`, so
-pasting a page URL into Mastodon's search finds the post.
+The site's files go to `_site/`, the federation host's to `_social/`. A
+`_headers` file in each sets the content types (ActivityPub's for the actor,
+outbox and Notes). Each post page links its Note with
+`<link rel="alternate" type="application/activity+json">`, so pasting a page
+URL into Mastodon's search finds the post. Profile and post links shown on
+Mastodon go to `hrmnn.net`, so `social.` is rarely seen; opening it in a
+browser redirects to the website.
 
 The Worker code (`worker/`) handles only what can't be static, both of them
 messages:
 
-- **Receiving** (`POST /ap/inbox`): verifies the HTTP signature (draft-cavage
+- **Receiving** (`POST /inbox`): verifies the HTTP signature (draft-cavage
   or RFC 9421), then handles `Follow` (store the follower, reply `Accept`),
   `Undo` of a follow, and `Delete` of an account. Anything else (likes, boosts,
   replies) is acknowledged and ignored.
 - **Sending**: after a deploy, *sync* compares the deployed post records
-  (`feed.json`) and the profile (`actor.json`) with what was last announced.
+  (`feed.json`) and the profile (`actor`) with what was last announced.
   It then queues a `Create` of the Note for a new post, an `Update` for an
   edited post or a changed profile, and a `Delete` for a removed post. Each goes
   once to every distinct follower inbox (a server's shared inbox covers all its
@@ -50,13 +67,13 @@ messages:
 
 What triggers sending: the `deploy` job runs in the GitHub environment
 `production`, so when it succeeds GitHub sends a `deployment_status` event. The
-repository webhook forwards that event to `POST /ap/hooks/github`, which checks
+repository webhook forwards that event to `POST /hooks/github`, which checks
 GitHub's signature and runs sync right away. A cron trigger every 10 minutes
 retries failed deliveries with exponential backoff, for up to about 2.5 days. It
 also re-runs sync in case a webhook got lost. Sync is idempotent, so running it
 again sends nothing new.
 
-`GET /ap/followers` returns the follower count only, not the list.
+`GET /followers` returns the follower count only, not the list.
 
 State lives in D1 (`worker/migrations/`): followers, what was announced, the
 delivery queue, and recently seen activity ids.
@@ -65,21 +82,25 @@ delivery queue, and recently seen activity ids.
 
 ### 1. Move the hrmnn.net DNS zone to Cloudflare
 
-The Worker serves the apex domain, which requires the zone on Cloudflare. In the
-dashboard, add the site `hrmnn.net` (Free plan), let it import the existing
-records, then switch the nameservers at the registrar from Fastmail's to the two
-Cloudflare gives you.
+The Workers serve `hrmnn.net` itself and `social.hrmnn.net`, which requires the
+zone on Cloudflare. In the dashboard, add the site `hrmnn.net` (Free plan), let
+it import the existing records, then switch the nameservers at the registrar
+from Fastmail's to the two Cloudflare gives you.
 
 Before switching, check that the imported records include:
 
-- **Fastmail mail**: the `MX` records, the SPF `TXT`, and the DKIM `CNAME`s
-  (`fm1._domainkey` …). Without them, mail to @hrmnn.net stops.
+- **Fastmail mail**: the `MX` records, the SPF `TXT`, the DKIM `CNAME`s
+  (`fm1`, `fm2`, `fm3._domainkey`) and any `SRV` records, exactly as
+  Fastmail's domain settings list them. Set them to *DNS only* (grey cloud,
+  not proxied). Most of them point at names Fastmail controls, so Fastmail can
+  change servers and rotate DKIM keys without you editing anything. Without
+  them, mail to @hrmnn.net stops.
 - **Bluesky**: the `TXT` record `_atproto.hrmnn.net` (`did=did:plc:…`). This is
   what verifies the Bluesky handle `hrmnn.net`. If it's missing, the handle
   shows as invalid. Copy it from Fastmail's DNS settings, or look it up with
   `dig TXT _atproto.hrmnn.net` before switching.
-- Drop the old GitHub Pages `A`/`CNAME` records for `hrmnn.net`. The Worker
-  deploy creates its own record for the custom domain.
+- Drop the old GitHub Pages `A`/`CNAME` records for `hrmnn.net`. Each Worker
+  deploy creates its own record for its custom domain.
 
 ### 2. Signing key
 
@@ -95,7 +116,8 @@ becomes a Cloudflare secret in step 5.
 ### 3. D1 database
 
 Dashboard → Storage & Databases → D1 → Create → name it
-`hrmnn-net-activitypub`. Put its id into `wrangler.toml` (`database_id`). The
+`hrmnn-net-activitypub`. Put its id into `worker/wrangler.toml`
+(`database_id`). The
 deploy job applies the migrations.
 
 ### 4. Cloudflare API token
@@ -111,8 +133,8 @@ The "Edit Cloudflare Workers" template plus D1 covers these.
 
 ### 5. Merge, then set the Worker's secrets
 
-Merging deploys the Worker. Then, in the dashboard under Workers & Pages →
-`hrmnn-net` → Settings → Variables and Secrets, add two secrets:
+Merging deploys both Workers. Then, in the dashboard under Workers & Pages →
+`hrmnn-net-social` → Settings → Variables and Secrets, add two secrets:
 
 - `AP_PRIVATE_KEY`: the contents of `ap_private.pem`. Base64 of the file also
   works, if pasting multiple lines is awkward.
@@ -122,7 +144,7 @@ Merging deploys the Worker. Then, in the dashboard under Workers & Pages →
 
 Repository Settings → Webhooks → Add webhook:
 
-- Payload URL: `https://hrmnn.net/ap/hooks/github`
+- Payload URL: `https://social.hrmnn.net/hooks/github`
 - Content type: `application/json`
 - Secret: the same `GITHUB_WEBHOOK_SECRET`
 - Events: *Let me select individual events* → **Deployment statuses** only
@@ -137,29 +159,31 @@ Repository Settings → Pages → disable. Nothing deploys there anymore.
 
 ```sh
 curl -s 'https://hrmnn.net/.well-known/webfinger?resource=acct:hrmnn.net@hrmnn.net'
-curl -si https://hrmnn.net/ap/actor.json | head -5   # content-type: application/activity+json
-curl -s https://hrmnn.net/ap/followers                # {"totalItems":0,...}
+curl -s 'https://social.hrmnn.net/.well-known/webfinger?resource=acct:hrmnn.net@hrmnn.net'
+curl -si https://social.hrmnn.net/actor | head -5   # content-type: application/activity+json
+curl -s https://social.hrmnn.net/followers          # {"totalItems":0,...}
 ```
 
 Then search for `@hrmnn.net@hrmnn.net` on a Mastodon account and follow. The
-follow should be accepted within seconds, and the count at `/ap/followers`
+follow should be accepted within seconds, and the count at `/followers`
 should go up. The next post you push shows up in that account's home timeline
 once the deploy finishes.
 
 The first sync (the first webhook, or the cron) only records the posts that
 already exist. Turning federation on doesn't re-post the archive.
 
-Logs: dashboard → `hrmnn-net` → Observability, or `npx wrangler tail`.
+Logs: dashboard → `hrmnn-net-social` → Observability, or `npx wrangler tail -c worker/wrangler.toml`.
 
 ## Local development
 
 ```sh
 npm ci
 npm run typecheck && npm test           # tests run inside workerd, with a local D1
-make                                    # renders _site/ (ActivityPub files included)
-npx wrangler d1 migrations apply hrmnn-net-activitypub --local
-printf 'AP_PRIVATE_KEY="%s"\nGITHUB_WEBHOOK_SECRET="dev"\n' "$(base64 -w0 ap_private.pem)" > .dev.vars
-npx wrangler dev
+make                                    # renders _site/ and _social/
+npx wrangler d1 migrations apply hrmnn-net-activitypub --local -c worker/wrangler.toml
+printf 'AP_PRIVATE_KEY="%s"\nGITHUB_WEBHOOK_SECRET="dev"\n' "$(base64 -w0 ap_private.pem)" > worker/.dev.vars
+npm run dev                             # social.hrmnn.net locally
+npx wrangler dev                        # the static site
 ```
 
 ## Limits and non-goals

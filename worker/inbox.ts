@@ -1,4 +1,4 @@
-// POST /ap/inbox. Verifies the HTTP signature, ignores activities it has seen
+// POST /inbox. Verifies the HTTP signature, ignores activities it has seen
 // before, and handles the few that change state:
 //
 //   Follow (of us)        -> store the follower, reply with Accept

@@ -2,9 +2,9 @@
 // outbox, Notes), is static and served straight from the assets. Only the
 // paths listed in wrangler.toml's run_worker_first reach this code:
 //
-//   POST /ap/inbox         receive Follow / Undo / Delete      (inbox.ts)
-//   GET  /ap/followers     follower count                      (below)
-//   POST /ap/hooks/github  deploy finished: announce changes   (github.ts)
+//   POST /inbox            receive Follow / Undo / Delete      (inbox.ts)
+//   GET  /followers        follower count                      (below)
+//   POST /hooks/github     deploy finished: announce changes   (github.ts)
 //
 // The cron trigger retries failed deliveries and re-runs the (idempotent) sync
 // in case a webhook was missed.
@@ -30,11 +30,11 @@ export default {
     const { pathname } = new URL(request.url);
     try {
       switch (pathname) {
-        case '/ap/inbox':
+        case '/inbox':
           return request.method === 'POST' ? await inbox(request, env, ctx) : methodNotAllowed('POST');
-        case '/ap/followers':
+        case '/followers':
           return request.method === 'GET' || request.method === 'HEAD' ? await followers(env) : methodNotAllowed('GET');
-        case '/ap/hooks/github':
+        case '/hooks/github':
           return request.method === 'POST' ? await githubHook(request, env, ctx) : methodNotAllowed('POST');
       }
     } catch (e) {
