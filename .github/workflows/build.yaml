@@ -328,8 +328,11 @@ jobs:
           NAME: pr-${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          out="$(npx wrangler preview --name "$NAME" --message "$SHA" --json)"
+          # --json puts errors on stdout too, so print it before failing.
+          status=0
+          out="$(npx wrangler preview --name "$NAME" --message "$SHA" --json)" || status=$?
           echo "$out"
+          [ "$status" -eq 0 ] || exit "$status"
           url="$(printf '%s' "$out" | jq -er '.preview.urls[0]')"
           echo "url=$url" >>"$GITHUB_OUTPUT"
       # Post (or update in place) a single PR comment with the preview link,
