@@ -1,7 +1,8 @@
-// Entry point. The site, including every ActivityPub document (actor, WebFinger,
-// outbox, Notes), is static and served straight from the assets. Only the
+// Entry point for ap.hrmnn.net. Every ActivityPub document (actor, WebFinger,
+// outbox, Notes) is static and served straight from the assets. Only the
 // paths listed in wrangler.toml's run_worker_first reach this code:
 //
+//   GET  /                 redirect to the website               (below)
 //   POST /inbox            receive Follow / Undo / Delete      (inbox.ts)
 //   GET  /followers        follower count                      (below)
 //   POST /hooks/github     deploy finished: announce changes   (github.ts)
@@ -13,6 +14,8 @@ import { deliverDue, prune } from './delivery';
 import { githubHook, runSync } from './github';
 import { inbox } from './inbox';
 import { AS_CONTEXT, Env, apJson, getSelf } from './types';
+
+const WEBSITE = 'https://hrmnn.net/';
 
 async function followers(env: Env): Promise<Response> {
   const self = await getSelf(env);
@@ -30,6 +33,9 @@ export default {
     const { pathname } = new URL(request.url);
     try {
       switch (pathname) {
+        case '/':
+          // Someone opening ap.hrmnn.net in a browser: send them to the website.
+          return Response.redirect(WEBSITE, 301);
         case '/inbox':
           return request.method === 'POST' ? await inbox(request, env, ctx) : methodNotAllowed('POST');
         case '/followers':

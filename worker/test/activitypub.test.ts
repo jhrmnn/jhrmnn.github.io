@@ -320,3 +320,11 @@ describe('followers collection', () => {
     expect(body.orderedItems).toBeUndefined();
   });
 });
+
+describe('root', () => {
+  it('redirects to the website', async () => {
+    const res = await call(new Request('https://ap.hrmnn.net/'));
+    expect(res.status).toBe(301);
+    expect(res.headers.get('location')).toBe('https://hrmnn.net/');
+  });
+});

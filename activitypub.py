@@ -59,8 +59,6 @@ AP_HEADERS = WEBFINGER_HEADERS + ''.join(
     f'{path}\n  Content-Type: {AP_CONTENT_TYPE}\n  Access-Control-Allow-Origin: *\n'
     for path in ['/actor', '/outbox', '/notes/*']
 )
-# Someone opening ap.hrmnn.net in a browser lands on the website.
-AP_REDIRECTS = f'/ {BASE_URL}/ 301\n'
 
 
 def note_id(segment):
@@ -211,4 +209,3 @@ def write_all(records, ctx, site_dir, ap_dir, feed_path):
         write_json(webfinger(), d / '.well-known' / 'webfinger')
     shutil.copyfile(feed_path, ap_dir / 'feed.json')
     (ap_dir / '_headers').write_text(AP_HEADERS)
-    (ap_dir / '_redirects').write_text(AP_REDIRECTS)
