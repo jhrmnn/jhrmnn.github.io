@@ -32,13 +32,14 @@ export async function digestHeader(body: string): Promise<string> {
 }
 
 // Send a request signed as our actor: `(request-target) host date` plus
-// `digest` when there's a body.
+// `digest` when there's a body. `actor` signs as another actor of ours, e.g. a
+// retired one saying goodbye; they all use the same key, under their own id.
 export async function signedFetch(
   env: Env,
   url: string,
-  opts: { method: 'GET' | 'POST'; body?: string },
+  opts: { method: 'GET' | 'POST'; body?: string; actor?: string },
 ): Promise<Response> {
-  const self = await getSelf(env);
+  const keyId = opts.actor ? `${opts.actor}#main-key` : (await getSelf(env)).keyId;
   const u = new URL(url);
   const date = new Date().toUTCString();
   const values: Record<string, string> = {
@@ -62,7 +63,7 @@ export async function signedFetch(
     enc.encode(names.map((n) => `${n}: ${values[n]}`).join('\n')),
   );
   headers.signature =
-    `keyId="${self.keyId}",algorithm="rsa-sha256",` +
+    `keyId="${keyId}",algorithm="rsa-sha256",` +
     `headers="${names.join(' ')}",signature="${bytesToB64(signature)}"`;
   return fetch(url, {
     method: opts.method,

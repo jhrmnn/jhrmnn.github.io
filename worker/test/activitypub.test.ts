@@ -1,10 +1,10 @@
-import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
+import { createExecutionContext, env as testEnv, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deliverDue } from '../delivery';
 import { verifyGitHubSignature } from '../github';
 import worker from '../index';
 import { sync } from '../sync';
-import type { Json } from '../types';
+import { ACTOR_PATH, type Json } from '../types';
 import {
   ALICE,
   ALICE_INBOX,
@@ -219,7 +219,7 @@ describe('sync', () => {
   });
 
   it('sends a profile change as an Update of the actor', async () => {
-    world.site.set('/actor', selfActor(selfKeys.publicPem, { summary: '<p>New bio' }));
+    world.site.set(ACTOR_PATH, selfActor(selfKeys.publicPem, { summary: '<p>New bio' }));
     expect(await sync(world.env)).toEqual({ create: 0, update: 1, delete: 0 });
     await deliverDue(world.env);
     expect(world.sent[0].body).toMatchObject({ type: 'Update', object: { id: SELF, type: 'Person' } });
@@ -269,6 +269,30 @@ describe('delivery', () => {
   });
 });
 
+describe('retiring the old account (migration 0002)', () => {
+  const OLD = 'https://ap.hrmnn.net/actor';
+
+  it('sends its Delete, signed as the old actor, and starts the new one afresh', async () => {
+    await addFollower(ALICE, REMOTE_SHARED_INBOX);
+    await addFollower('https://remote.example/users/bob', REMOTE_SHARED_INBOX);
+    await world.env.DB.batch([
+      world.env.DB.prepare(`INSERT INTO published VALUES ('activitypub', ?1, ?1, 'x', 0, 0)`).bind(OLD),
+      world.env.DB.prepare(`INSERT INTO meta VALUES ('baseline:activitypub', 'x')`),
+    ]);
+    const migration = testEnv.TEST_MIGRATIONS.find((m) => m.name.startsWith('0002'))!;
+    for (const q of migration.queries) await world.env.DB.prepare(q).run();
+
+    world.setPosts([post('2026-12-01-first', '<p>First')]);
+    expect(await sync(world.env)).toEqual({ baseline: 2, create: 0, update: 0, delete: 0 });
+    expect(await deliverDue(world.env)).toEqual({ sent: 1, retrying: 0, dropped: 0 });
+    expect(world.sent[0].url).toBe(REMOTE_SHARED_INBOX);
+    expect(world.sent[0].body).toMatchObject({ type: 'Delete', actor: OLD, object: OLD });
+    expect(world.sent[0].headers.get('signature')).toContain(`keyId="${OLD}#main-key"`);
+    expect(await verifyOutbound(world.sent[0], selfKeys.publicKey)).toBe(true);
+    expect(await rows('SELECT * FROM followers')).toEqual([]);
+  });
+});
+
 describe('GitHub webhook', () => {
   async function hook(event: string, payload: Json, secret = WEBHOOK_SECRET): Promise<Response> {
     const body = JSON.stringify(payload);
@@ -313,7 +337,7 @@ describe('GitHub webhook', () => {
 describe('followers collection', () => {
   it('publishes the count only', async () => {
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
-    const res = await call(new Request('https://ap.hrmnn.net/followers'));
+    const res = await call(new Request('https://ap.hrmnn.net/janh/followers'));
     expect(res.headers.get('content-type')).toBe('application/activity+json');
     const body = await res.json<Json>();
     expect(body).toMatchObject({ type: 'OrderedCollection', totalItems: 1 });

@@ -3,7 +3,7 @@
 // paths listed in wrangler.toml's run_worker_first reach this code:
 //
 //   POST /inbox            receive Follow / Undo / Delete      (inbox.ts)
-//   GET  /followers        follower count                      (below)
+//   GET  /janh/followers   follower count                      (below)
 //   POST /hooks/github     deploy finished: announce changes   (github.ts)
 //
 // The cron trigger retries failed deliveries and re-runs the (idempotent) sync
@@ -32,7 +32,7 @@ export default {
       switch (pathname) {
         case '/inbox':
           return request.method === 'POST' ? await inbox(request, env, ctx) : methodNotAllowed('POST');
-        case '/followers':
+        case '/janh/followers':
           return request.method === 'GET' || request.method === 'HEAD' ? await followers(env) : methodNotAllowed('GET');
         case '/hooks/github':
           return request.method === 'POST' ? await githubHook(request, env, ctx) : methodNotAllowed('POST');

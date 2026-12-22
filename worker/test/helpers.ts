@@ -5,9 +5,9 @@ import { env as testEnv } from 'cloudflare:test';
 import { vi } from 'vitest';
 import { clearKeyCache } from '../httpsig';
 import { bytesToB64 } from '../keys';
-import type { Env, Json } from '../types';
+import { ACTOR_PATH, type Env, type Json } from '../types';
 
-export const SELF = 'https://ap.hrmnn.net/actor';
+export const SELF = 'https://ap.hrmnn.net/janh/actor';
 export const ALICE = 'https://remote.example/users/alice';
 export const ALICE_KEY = `${ALICE}#main-key`;
 export const ALICE_INBOX = `${ALICE}/inbox`;
@@ -39,13 +39,13 @@ export type KeyPair = Awaited<ReturnType<typeof rsaKeyPair>>;
 
 export interface Post {
   record: Json; // the item in feed.json (posts.py)
-  note: Json; // /notes/<slug> (activitypub.py)
+  note: Json; // /janh/notes/<slug> (activitypub.py)
 }
 
 // A post as the build writes it: its neutral record and the Note derived from it.
 export function post(slug: string, contentHtml: string, extra: { title?: string; updated?: string } = {}): Post {
   const url = `https://hrmnn.net/notes/${slug}/`;
-  const noteId = `https://ap.hrmnn.net/notes/${slug}`;
+  const noteId = `https://ap.hrmnn.net/janh/notes/${slug}`;
   const published = '2026-12-01T10:00:00+01:00';
   const record: Json = {
     id: url,
@@ -66,7 +66,7 @@ export function post(slug: string, contentHtml: string, extra: { title?: string;
     content: extra.title ? `<p><strong>${extra.title}</strong></p>\n${contentHtml}` : contentHtml,
     published,
     to: ['https://www.w3.org/ns/activitystreams#Public'],
-    cc: ['https://ap.hrmnn.net/followers'],
+    cc: ['https://ap.hrmnn.net/janh/followers'],
     ...(extra.updated ? { updated: extra.updated } : {}),
   };
   return { record, note };
@@ -76,11 +76,11 @@ export function selfActor(publicPem: string, extra: Json = {}): Json {
   return {
     id: SELF,
     type: 'Person',
-    preferredUsername: 'jhrmnn',
+    preferredUsername: 'janh',
     name: 'Jan Hermann',
     inbox: 'https://ap.hrmnn.net/inbox',
-    outbox: 'https://ap.hrmnn.net/outbox',
-    followers: 'https://ap.hrmnn.net/followers',
+    outbox: 'https://ap.hrmnn.net/janh/outbox',
+    followers: 'https://ap.hrmnn.net/janh/followers',
     publicKey: { id: `${SELF}#main-key`, owner: SELF, publicKeyPem: publicPem },
     ...extra,
   };
@@ -119,7 +119,7 @@ export class World {
       AP_PRIVATE_KEY: self.privatePem,
       GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
     };
-    this.site.set('/actor', selfActor(self.publicPem));
+    this.site.set(ACTOR_PATH, selfActor(self.publicPem));
     this.setPosts([]);
     this.remote.set(ALICE, {
       status: 200,
@@ -136,7 +136,7 @@ export class World {
   // A deploy with these posts: the feed, and each post's Note.
   setPosts(posts: Post[]): void {
     for (const path of [...this.site.keys()]) {
-      if (path.startsWith('/notes/')) this.site.delete(path);
+      if (path.startsWith('/janh/notes/')) this.site.delete(path);
     }
     this.site.set('/feed.json', {
       version: 'https://jsonfeed.org/version/1.1',

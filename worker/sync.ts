@@ -7,7 +7,7 @@
 //   a post or the profile that changed  -> Update
 //   a post that's no longer deployed    -> Delete
 //
-// The Note itself (/notes/<post>) is only read when it has to be sent.
+// The Note itself (/janh/notes/<post>) is only read when it has to be sent.
 // Sync takes no input and is idempotent, so it's safe to run on every deploy
 // webhook and again from the cron: running it twice queues nothing new.
 //
@@ -16,7 +16,7 @@
 
 import { queueForFollowers } from './delivery';
 import { sha256, toHex } from './keys';
-import { AS_CONTEXT, AS_PUBLIC, Env, Json, getSelf, readAsset } from './types';
+import { ACTOR_PATH, AS_CONTEXT, AS_PUBLIC, Env, Json, getSelf, readAsset } from './types';
 
 const CHANNEL = 'activitypub';
 
@@ -41,9 +41,9 @@ export async function sync(env: Env): Promise<SyncReport> {
   const self = await getSelf(env);
   const [feed, actor] = await Promise.all([
     readAsset(env, '/feed.json'),
-    readAsset(env, '/actor'),
+    readAsset(env, ACTOR_PATH),
   ]);
-  if (!feed || !actor) throw new Error('/feed.json or /actor not deployed');
+  if (!feed || !actor) throw new Error(`/feed.json or ${ACTOR_PATH} not deployed`);
 
   // What followers should have: every post record, and the profile.
   const wanted = new Map<string, Wanted>();

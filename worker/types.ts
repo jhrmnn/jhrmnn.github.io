@@ -15,6 +15,9 @@ export const USER_AGENT = 'hrmnn.net-activitypub/1.0 (+https://hrmnn.net)';
 
 export type Json = Record<string, any>;
 
+// Where the build puts our actor (ACTOR_URL in activitypub.py).
+export const ACTOR_PATH = '/janh/actor';
+
 export function apJson(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -31,7 +34,7 @@ export async function readAsset(env: Env, path: string): Promise<Json | null> {
 }
 
 // The few facts about ourselves the Worker needs, read from the static actor
-// (/actor, written by activitypub.py) so they're defined in one place.
+// (ACTOR_PATH, written by activitypub.py) so they're defined in one place.
 export interface Self {
   actor: string;
   keyId: string;
@@ -42,10 +45,10 @@ export interface Self {
 let cachedSelf: Promise<Self> | null = null;
 
 export function getSelf(env: Env): Promise<Self> {
-  cachedSelf ??= readAsset(env, '/actor').then((a) => {
+  cachedSelf ??= readAsset(env, ACTOR_PATH).then((a) => {
     if (!a?.publicKey?.id) {
       cachedSelf = null;
-      throw new Error('/actor missing or has no publicKey (commit ap_public.pem)');
+      throw new Error(`${ACTOR_PATH} missing or has no publicKey (commit ap_public.pem)`);
     }
     return { actor: a.id, keyId: a.publicKey.id, inbox: a.inbox, followers: a.followers };
   });
