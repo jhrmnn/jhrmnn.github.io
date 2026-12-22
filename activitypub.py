@@ -1,8 +1,8 @@
 """The site's ActivityPub documents, written as static files at build time.
 
 Federation lives on its own host, ap.hrmnn.net, so the website and the
-Fediverse presence can move independently. The handle is still
-@hrmnn.net@hrmnn.net: WebFinger on hrmnn.net (and identically on ap.) points
+Fediverse presence can move independently. The handle is
+@jhrmnn@hrmnn.net: WebFinger on hrmnn.net (and identically on ap.) points
 to the actor on ap. Everything with an ActivityPub id is under ap.,
 because servers only trust objects on the same host as their actor:
 
@@ -29,7 +29,7 @@ from render import md_to_html
 BASE_URL = 'https://hrmnn.net'
 DOMAIN = 'hrmnn.net'
 AP_URL = 'https://ap.hrmnn.net'
-USERNAME = 'hrmnn.net'  # the handle is @hrmnn.net@hrmnn.net
+USERNAME = 'jhrmnn'  # the handle is @jhrmnn@hrmnn.net
 ACTOR_URL = f'{AP_URL}/actor'
 KEY_ID = f'{ACTOR_URL}#main-key'
 INBOX_URL = f'{AP_URL}/inbox'

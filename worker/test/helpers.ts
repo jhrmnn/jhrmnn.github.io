@@ -76,7 +76,7 @@ export function selfActor(publicPem: string, extra: Json = {}): Json {
   return {
     id: SELF,
     type: 'Person',
-    preferredUsername: 'hrmnn.net',
+    preferredUsername: 'jhrmnn',
     name: 'Jan Hermann',
     inbox: 'https://ap.hrmnn.net/inbox',
     outbox: 'https://ap.hrmnn.net/outbox',

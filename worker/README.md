@@ -6,7 +6,7 @@ Two Cloudflare Workers, deployed from this repository:
   (`wrangler.toml` at the repository root).
 - **`hrmnn-net-ap`** serves `ap.hrmnn.net`, which makes the notes
   followable from Mastodon and the rest of the Fediverse as
-  **`@hrmnn.net@hrmnn.net`**, without a bridge (`worker/wrangler.toml`).
+  **`@jhrmnn@hrmnn.net`**, without a bridge (`worker/wrangler.toml`).
 
 Federation has its own host so the website and the Fediverse account can move
 independently. Once someone follows, the actor's address is permanent (servers
@@ -31,7 +31,7 @@ host as their actor:
 
 | URL | What |
 |---|---|
-| `hrmnn.net/.well-known/webfinger` | resolves `@hrmnn.net@hrmnn.net` to the actor |
+| `hrmnn.net/.well-known/webfinger` | resolves `@jhrmnn@hrmnn.net` to the actor |
 | `ap.hrmnn.net/.well-known/webfinger` | the same file; Mastodon checks the actor's host too |
 | `ap.hrmnn.net/actor` | the actor (profile, avatar, public key) |
 | `ap.hrmnn.net/outbox` | every post as a `Create` |
@@ -187,14 +187,14 @@ Cloudflare redirect rule:
 ## Checking it
 
 ```sh
-curl -s 'https://hrmnn.net/.well-known/webfinger?resource=acct:hrmnn.net@hrmnn.net'
-curl -s 'https://ap.hrmnn.net/.well-known/webfinger?resource=acct:hrmnn.net@hrmnn.net'
+curl -s 'https://hrmnn.net/.well-known/webfinger?resource=acct:jhrmnn@hrmnn.net'
+curl -s 'https://ap.hrmnn.net/.well-known/webfinger?resource=acct:jhrmnn@hrmnn.net'
 curl -si https://ap.hrmnn.net/actor | head -5   # content-type: application/activity+json
 curl -s https://ap.hrmnn.net/followers          # {"totalItems":0,...}
 curl -sI https://www.hrmnn.net/notes/ | grep -i location  # https://hrmnn.net/notes/
 ```
 
-Then search for `@hrmnn.net@hrmnn.net` on a Mastodon account and follow. The
+Then search for `@jhrmnn@hrmnn.net` on a Mastodon account and follow. The
 follow should be accepted within seconds, and the count at `/followers`
 should go up. The next post you push shows up in that account's home timeline
 once the deploy finishes.
