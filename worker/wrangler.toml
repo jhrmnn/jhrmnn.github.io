@@ -18,9 +18,7 @@ run_worker_first = ["/inbox", "/followers", "/hooks/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "hrmnn-net-activitypub"
-# Fill in with the id printed by `wrangler d1 create hrmnn-net-activitypub` (or
-# shown in the dashboard under Storage & Databases > D1).
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "ffbda940-fd7b-4006-bd23-46b575cbba52"
 migrations_dir = "migrations"
 
 [triggers]
