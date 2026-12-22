@@ -333,7 +333,13 @@ jobs:
           out="$(npx wrangler preview --name "$NAME" --message "$SHA" --json)" || status=$?
           echo "$out"
           [ "$status" -eq 0 ] || exit "$status"
-          url="$(printf '%s' "$out" | jq -er '.preview.urls[0]')"
+          url="$(printf '%s' "$out" | jq -r '.preview.urls[0] // .deployment.urls[0] // empty')"
+          if [ -z "$url" ]; then
+            # Uploaded, but no host is enabled for Previews (preview_urls in
+            # wrangler.toml takes effect with the next production deploy).
+            echo "::warning::The Preview has no URL"
+            url="(none yet: the Preview was uploaded but has no URL)"
+          fi
           echo "url=$url" >>"$GITHUB_OUTPUT"
       # Post (or update in place) a single PR comment with the preview link,
       # identified by an HTML-comment marker. Uses the official github-script
