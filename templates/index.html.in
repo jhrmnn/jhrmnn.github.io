@@ -118,8 +118,6 @@
 
   <div class="h-card">
 
-  {# rel="me" to https://hrmnn.net, exactly: Mastodon verifies the Website
-      field of the Fediverse profile (activitypub.py) against it. #}
   <h1 class="p-name"><a rel="me" class="u-url" href="https://hrmnn.net"><span id="firstname">Jan</span> Hermann</a></h1>
 
   <section>

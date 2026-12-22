@@ -45,4 +45,7 @@
 {# ActivityPub discovery: a post page points at its Note, every other page at
     the actor. Mastodon follows this when someone searches for a page URL. -#}
 <link rel="alternate" type="application/activity+json" href="{{ ap_alternate | default('https://ap.hrmnn.net/actor') }}">
+{# The link back that verifies the Website field of the Fediverse profile
+    (the green check): it must equal the actor's `url` (activitypub.PROFILE_URL). -#}
+<link rel="me" href="https://ap.hrmnn.net/">
 <link rel="alternate" type="application/feed+json" title="Jan Hermann · Notes" href="https://hrmnn.net/notes/feed.json">
