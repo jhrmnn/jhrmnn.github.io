@@ -9,6 +9,6 @@ __pycache__/
 /ap_private.pem
 /.dev.vars
 /worker/.dev.vars
-/node_modules/
+node_modules/
 /.wrangler/
 /worker/.wrangler/

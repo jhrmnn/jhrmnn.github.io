@@ -48,6 +48,12 @@ PUBLIC_KEY_PATH = Path('ap_public.pem')
 # The profile as Fediverse servers show it.
 DISPLAY_NAME = 'Jan Hermann'
 AVATAR_URL = f'{BASE_URL}/profile-pic-web.png'
+# The actor's `url`, its human page. Mastodon drops a `url` on another host
+# than the actor's (it would then use the actor's id, which shows JSON), so
+# it's ap.'s root, which redirects to the website. Mastodon also verifies the
+# Website field against it: the website has a rel="me" link to exactly this
+# (templates/_head.html).
+PROFILE_URL = f'{AP_URL}/'
 
 WEBFINGER_HEADERS = """\
 /.well-known/webfinger
@@ -131,8 +137,7 @@ SUMMARY = (
     '@jhrmnn@mastodon.social</a></p>'
 )
 # Verified by the receiving server: it fetches the link and looks for a rel="me"
-# link back to the profile's `url` (BASE_URL), which the homepage has on the
-# name (templates/index.html.in).
+# link back to the profile's `url` (PROFILE_URL).
 FIELDS = [('Website', link(BASE_URL, rel='me nofollow noopener noreferrer'))]
 
 
@@ -146,7 +151,7 @@ def actor(public_key_pem, published=None):
         'preferredUsername': USERNAME,
         'name': DISPLAY_NAME,
         'summary': SUMMARY,
-        'url': BASE_URL,
+        'url': PROFILE_URL,
         'inbox': INBOX_URL,
         'outbox': OUTBOX_URL,
         'followers': FOLLOWERS_URL,
