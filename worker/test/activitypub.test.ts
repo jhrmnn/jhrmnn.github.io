@@ -275,7 +275,7 @@ describe('GitHub webhook', () => {
     const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)));
     const hex = [...mac].map((b) => b.toString(16).padStart(2, '0')).join('');
-    return call(new Request('https://social.hrmnn.net/hooks/github', {
+    return call(new Request('https://ap.hrmnn.net/hooks/github', {
       method: 'POST',
       headers: { 'x-github-event': event, 'x-hub-signature-256': `sha256=${hex}` },
       body,
@@ -313,7 +313,7 @@ describe('GitHub webhook', () => {
 describe('followers collection', () => {
   it('publishes the count only', async () => {
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
-    const res = await call(new Request('https://social.hrmnn.net/followers'));
+    const res = await call(new Request('https://ap.hrmnn.net/followers'));
     expect(res.headers.get('content-type')).toBe('application/activity+json');
     const body = await res.json<Json>();
     expect(body).toMatchObject({ type: 'OrderedCollection', totalItems: 1 });

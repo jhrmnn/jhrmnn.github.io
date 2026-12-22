@@ -7,7 +7,7 @@ import { clearKeyCache } from '../httpsig';
 import { bytesToB64 } from '../keys';
 import type { Env, Json } from '../types';
 
-export const SELF = 'https://social.hrmnn.net/actor';
+export const SELF = 'https://ap.hrmnn.net/actor';
 export const ALICE = 'https://remote.example/users/alice';
 export const ALICE_KEY = `${ALICE}#main-key`;
 export const ALICE_INBOX = `${ALICE}/inbox`;
@@ -45,7 +45,7 @@ export interface Post {
 // A post as the build writes it: its neutral record and the Note derived from it.
 export function post(slug: string, contentHtml: string, extra: { title?: string; updated?: string } = {}): Post {
   const url = `https://hrmnn.net/notes/${slug}/`;
-  const noteId = `https://social.hrmnn.net/notes/${slug}`;
+  const noteId = `https://ap.hrmnn.net/notes/${slug}`;
   const published = '2026-12-01T10:00:00+01:00';
   const record: Json = {
     id: url,
@@ -66,7 +66,7 @@ export function post(slug: string, contentHtml: string, extra: { title?: string;
     content: extra.title ? `<p><strong>${extra.title}</strong></p>\n${contentHtml}` : contentHtml,
     published,
     to: ['https://www.w3.org/ns/activitystreams#Public'],
-    cc: ['https://social.hrmnn.net/followers'],
+    cc: ['https://ap.hrmnn.net/followers'],
     ...(extra.updated ? { updated: extra.updated } : {}),
   };
   return { record, note };
@@ -78,9 +78,9 @@ export function selfActor(publicPem: string, extra: Json = {}): Json {
     type: 'Person',
     preferredUsername: 'hrmnn.net',
     name: 'Jan Hermann',
-    inbox: 'https://social.hrmnn.net/inbox',
-    outbox: 'https://social.hrmnn.net/outbox',
-    followers: 'https://social.hrmnn.net/followers',
+    inbox: 'https://ap.hrmnn.net/inbox',
+    outbox: 'https://ap.hrmnn.net/outbox',
+    followers: 'https://ap.hrmnn.net/followers',
     publicKey: { id: `${SELF}#main-key`, owner: SELF, publicKeyPem: publicPem },
     ...extra,
   };
@@ -179,7 +179,7 @@ async function digest(body: string, name: 'SHA-256' | 'SHA-512' = 'SHA-256'): Pr
   return bytesToB64(await crypto.subtle.digest(name, new TextEncoder().encode(body)));
 }
 
-const INBOX_URL = 'https://social.hrmnn.net/inbox';
+const INBOX_URL = 'https://ap.hrmnn.net/inbox';
 
 // A request to our inbox signed draft-cavage style, as Mastodon sends them.
 export async function cavageRequest(

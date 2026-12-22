@@ -1,7 +1,7 @@
 export BLDDIR = build
 OUTDIR = _site
-# The federation host's files (social.hrmnn.net), written by posts.py.
-SOCIALDIR = _social
+# The federation host's files (ap.hrmnn.net), written by posts.py.
+APDIR = _ap
 DERIVED = $(BLDDIR)/derived.json
 # Extra context files layered over data/* (later files override earlier ones,
 # mappings merge key by key; see load_ctx in common.py). Used to render the CVs
@@ -28,7 +28,7 @@ POSTS = $(wildcard posts/*.md)
 
 # The notes blog: per-post h-entry permalink pages + an h-feed index, generated
 # by posts.py (which writes notes/<YYYY-MM-DD-slug>/index.html as a side
-# effect, and the ActivityPub documents into $(SOCIALDIR)). Rebuilds when any
+# effect, and the ActivityPub documents into $(APDIR)). Rebuilds when any
 # post or shared template/script changes.
 notes: $(OUTDIR)/notes/index.html
 
@@ -36,7 +36,7 @@ $(OUTDIR)/notes/index.html: posts.py activitypub.py render.py common.py $(POSTS)
 		templates/post.html.in templates/blog.html.in \
 		templates/_head.html templates/_footer.html \
 		styles.css $(BLDDIR)/favicon.png.b64 $(wildcard ap_public.pem) $(CTX) | $(OUTDIR)
-	./posts.py posts $(CTX) $(FLAGS) -o $(OUTDIR) --social-out $(SOCIALDIR)
+	./posts.py posts $(CTX) $(FLAGS) -o $(OUTDIR) --ap-out $(APDIR)
 
 # Refresh the data by crawling live sources; run on schedule/dispatch and on
 # pushes/PRs that touch the fetch inputs.
@@ -122,7 +122,7 @@ avatar:
 		-define png:compression-level=9 assets/profile-pic-web.png
 
 clean:
-	rm -rf $(BLDDIR) $(OUTDIR) $(SOCIALDIR)
+	rm -rf $(BLDDIR) $(OUTDIR) $(APDIR)
 
 distclean: clean
 	rm -f .cache.json

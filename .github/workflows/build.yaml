@@ -230,7 +230,7 @@ jobs:
           poetry install --only main,test
           poetry run make check-cv
       # The rendered site, for the production deploy and the PR previews, and
-      # the federation host's files (social.hrmnn.net). Hidden files matter:
+      # the federation host's files (ap.hrmnn.net). Hidden files matter:
       # .well-known/webfinger is how Fediverse servers find the account.
       - uses: actions/upload-artifact@v4
         with:
@@ -239,8 +239,8 @@ jobs:
           include-hidden-files: true
       - uses: actions/upload-artifact@v4
         with:
-          name: social
-          path: _social
+          name: ap
+          path: _ap
           include-hidden-files: true
   worker-test:
     # Typecheck the Worker (worker/) and run its tests inside the Workers runtime.
@@ -255,11 +255,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
   deploy:
-    # Production, two Cloudflare Workers (worker/README.md): social.hrmnn.net,
+    # Production, two Cloudflare Workers (worker/README.md): ap.hrmnn.net,
     # the ActivityPub documents plus inbox and delivery, after applying any new
     # D1 migrations; and hrmnn.net, the static site. The `production`
     # environment makes GitHub emit a deployment_status event when this job
-    # succeeds; the repository webhook forwards it to the social Worker, which
+    # succeeds; the repository webhook forwards it to the federation Worker, which
     # then announces new, edited and removed posts to followers.
     if: >-
       !cancelled() &&
@@ -282,8 +282,8 @@ jobs:
           path: _site
       - uses: actions/download-artifact@v4
         with:
-          name: social
-          path: _social
+          name: ap
+          path: _ap
       - uses: actions/setup-node@v4
         with:
           node-version: 22

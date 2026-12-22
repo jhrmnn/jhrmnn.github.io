@@ -1,16 +1,16 @@
-# social.hrmnn.net: the ActivityPub side of the site. Its static files (actor,
-# outbox, one Note per post, WebFinger; rendered into _social/ by `make`) plus
+# ap.hrmnn.net: the ActivityPub side of the site. Its static files (actor,
+# outbox, one Note per post, WebFinger; rendered into _ap/ by `make`) plus
 # the two parts that can't be static: the inbox (receiving Follow/Undo) and
 # delivery (sending Create/Update/Delete to followers). See README.md here.
 # Paths below are relative to this file.
-name = "hrmnn-net-social"
+name = "hrmnn-net-ap"
 main = "index.ts"
 compatibility_date = "2025-12-01"
 # Requires the hrmnn.net zone to be on this Cloudflare account.
-routes = [{ pattern = "social.hrmnn.net", custom_domain = true }]
+routes = [{ pattern = "ap.hrmnn.net", custom_domain = true }]
 
 [assets]
-directory = "../_social"
+directory = "../_ap"
 binding = "ASSETS"
 # Everything is a static file except these, which reach the Worker first.
 run_worker_first = ["/inbox", "/followers", "/hooks/*"]

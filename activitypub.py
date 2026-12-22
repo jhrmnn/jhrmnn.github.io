@@ -1,17 +1,17 @@
 """The site's ActivityPub documents, written as static files at build time.
 
-Federation lives on its own host, social.hrmnn.net, so the website and the
+Federation lives on its own host, ap.hrmnn.net, so the website and the
 Fediverse presence can move independently. The handle is still
-@hrmnn.net@hrmnn.net: WebFinger on hrmnn.net (and identically on social.) points
-to the actor on social. Everything with an ActivityPub id is under social,
+@hrmnn.net@hrmnn.net: WebFinger on hrmnn.net (and identically on ap.) points
+to the actor on ap. Everything with an ActivityPub id is under ap.,
 because servers only trust objects on the same host as their actor:
 
-  social.hrmnn.net/actor          the actor (profile, public key)
-  social.hrmnn.net/outbox         every post as a Create
-  social.hrmnn.net/notes/<post>   each post as a Note; its `url` is the page
-  social.hrmnn.net/inbox, /followers   handled by the Worker (worker/)
+  ap.hrmnn.net/actor          the actor (profile, public key)
+  ap.hrmnn.net/outbox         every post as a Create
+  ap.hrmnn.net/notes/<post>   each post as a Note; its `url` is the page
+  ap.hrmnn.net/inbox, /followers  handled by the Worker (worker/)
 
-These are written to their own output directory (`_social/`), which the
+These are written to their own output directory (`_ap/`), which the
 federation Worker serves; the website (`_site/`) only gets WebFinger. Notes are
 derived from the protocol-neutral post records (post.json, see posts.py). Each
 post page links its Note with <link rel="alternate">, so pasting the page URL
@@ -28,13 +28,13 @@ from render import md_to_html
 
 BASE_URL = 'https://hrmnn.net'
 DOMAIN = 'hrmnn.net'
-SOCIAL_URL = 'https://social.hrmnn.net'
+AP_URL = 'https://ap.hrmnn.net'
 USERNAME = 'hrmnn.net'  # the handle is @hrmnn.net@hrmnn.net
-ACTOR_URL = f'{SOCIAL_URL}/actor'
+ACTOR_URL = f'{AP_URL}/actor'
 KEY_ID = f'{ACTOR_URL}#main-key'
-INBOX_URL = f'{SOCIAL_URL}/inbox'
-OUTBOX_URL = f'{SOCIAL_URL}/outbox'
-FOLLOWERS_URL = f'{SOCIAL_URL}/followers'
+INBOX_URL = f'{AP_URL}/inbox'
+OUTBOX_URL = f'{AP_URL}/outbox'
+FOLLOWERS_URL = f'{AP_URL}/followers'
 AS_CONTEXT = 'https://www.w3.org/ns/activitystreams'
 SECURITY_CONTEXT = 'https://w3id.org/security/v1'
 AS_PUBLIC = 'https://www.w3.org/ns/activitystreams#Public'
@@ -54,23 +54,23 @@ WEBFINGER_HEADERS = """\
 """
 # Lines for the website's _site/_headers (written by posts.py).
 SITE_HEADERS = WEBFINGER_HEADERS
-# _social/_headers: the ActivityPub content type, which Mastodon requires.
-SOCIAL_HEADERS = WEBFINGER_HEADERS + ''.join(
+# _ap/_headers: the ActivityPub content type, which Mastodon requires.
+AP_HEADERS = WEBFINGER_HEADERS + ''.join(
     f'{path}\n  Content-Type: {AP_CONTENT_TYPE}\n  Access-Control-Allow-Origin: *\n'
     for path in ['/actor', '/outbox', '/notes/*']
 )
-# Someone opening social.hrmnn.net in a browser lands on the website.
-SOCIAL_REDIRECTS = f'/ {BASE_URL}/ 301\n'
+# Someone opening ap.hrmnn.net in a browser lands on the website.
+AP_REDIRECTS = f'/ {BASE_URL}/ 301\n'
 
 
 def note_id(segment):
     """The id (and URL) of a post's Note."""
-    return f'{SOCIAL_URL}/notes/{segment}'
+    return f'{AP_URL}/notes/{segment}'
 
 
 def note(record):
     """The AS2 Note for a post record (a JSON Feed item, see posts.py). Its `id`
-    is the Note URL the record links to (on social.); `url` is the human page,
+    is the Note URL the record links to (on ap.); `url` is the human page,
     which is what Mastodon links to. A title, when present, leads the content, since a
     Note has no title field of its own."""
     content = record['content_html']
@@ -170,7 +170,7 @@ def actor(ctx, public_key_pem):
 def webfinger():
     # A single account, so the answer doesn't depend on ?resource= and can be a
     # static file. Both hosts serve the same one: Mastodon checks WebFinger on
-    # the actor's host (social.) and on the handle's (hrmnn.net), and both must
+    # the actor's host (ap.) and on the handle's (hrmnn.net), and both must
     # name the same account and actor.
     return {
         'subject': f'acct:{USERNAME}@{DOMAIN}',
@@ -192,23 +192,23 @@ def site_path(url):
     return urlsplit(url).path.lstrip('/')
 
 
-def write_all(records, ctx, site_dir, social_dir, feed_path):
+def write_all(records, ctx, site_dir, ap_dir, feed_path):
     """Write the ActivityPub documents for the post `records` (newest first):
-    everything into `social_dir`, WebFinger also into `site_dir`. `feed_path`
-    (notes/feed.json, the records) is copied to social, where the Worker's sync
+    everything into `ap_dir`, WebFinger also into `site_dir`. `feed_path`
+    (notes/feed.json, the records) is copied to ap., where the Worker's sync
     reads it."""
     notes = [note(r) for r in records]
     for obj in notes:
-        write_json(obj, social_dir / site_path(obj['id']))
-    write_json(outbox(notes), social_dir / site_path(OUTBOX_URL))
+        write_json(obj, ap_dir / site_path(obj['id']))
+    write_json(outbox(notes), ap_dir / site_path(OUTBOX_URL))
     if PUBLIC_KEY_PATH.exists():
         pem = PUBLIC_KEY_PATH.read_text().strip() + '\n'
     else:
         pem = None
         print(f'warning: {PUBLIC_KEY_PATH} missing; actor has no publicKey', file=sys.stderr)
-    write_json(actor(ctx, pem), social_dir / site_path(ACTOR_URL))
-    for d in (site_dir, social_dir):
+    write_json(actor(ctx, pem), ap_dir / site_path(ACTOR_URL))
+    for d in (site_dir, ap_dir):
         write_json(webfinger(), d / '.well-known' / 'webfinger')
-    shutil.copyfile(feed_path, social_dir / 'feed.json')
-    (social_dir / '_headers').write_text(SOCIAL_HEADERS)
-    (social_dir / '_redirects').write_text(SOCIAL_REDIRECTS)
+    shutil.copyfile(feed_path, ap_dir / 'feed.json')
+    (ap_dir / '_headers').write_text(AP_HEADERS)
+    (ap_dir / '_redirects').write_text(AP_REDIRECTS)

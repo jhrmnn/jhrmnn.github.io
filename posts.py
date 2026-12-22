@@ -303,8 +303,8 @@ def main(argv):
     p.add_argument('ctx', nargs='*', type=Path)
     p.add_argument('--generated')
     p.add_argument('-o', dest='outdir', type=Path, required=True)
-    # The federation host's files (social.hrmnn.net, see activitypub.py).
-    p.add_argument('--social-out', type=Path, required=True)
+    # The federation host's files (ap.hrmnn.net, see activitypub.py).
+    p.add_argument('--ap-out', type=Path, required=True)
     a = p.parse_args(argv)
 
     now = (
@@ -344,7 +344,7 @@ def main(argv):
     )
 
     activitypub.write_all(
-        records, load_ctx(a.ctx), a.outdir, a.social_out, a.outdir / 'notes' / 'feed.json'
+        records, load_ctx(a.ctx), a.outdir, a.ap_out, a.outdir / 'notes' / 'feed.json'
     )
     (a.outdir / '_headers').write_text(FEED_HEADERS + activitypub.SITE_HEADERS)
     print(f'rendered {len(posts)} post(s) + blog index + feed + ActivityPub', file=sys.stderr)

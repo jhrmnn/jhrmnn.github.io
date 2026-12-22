@@ -1,7 +1,7 @@
 /.cache.json
 /build/
 /_site/
-/_social/
+/_ap/
 /fonts
 __pycache__/
 # Worker: the actor's private key and local secrets never get committed.

@@ -1,5 +1,5 @@
 # hrmnn.net: the static website, rendered into _site/ by `make`. Static files
-# only, no code: federation is a separate Worker on social.hrmnn.net
+# only, no code: federation is a separate Worker on ap.hrmnn.net
 # (worker/wrangler.toml, worker/README.md), so either can move without the other.
 name = "hrmnn-net"
 compatibility_date = "2025-12-01"

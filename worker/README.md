@@ -4,7 +4,7 @@ Two Cloudflare Workers, deployed from this repository:
 
 - **`hrmnn-net`** serves the website at `hrmnn.net`. Static files only, no code
   (`wrangler.toml` at the repository root).
-- **`hrmnn-net-social`** serves `social.hrmnn.net`, which makes the notes
+- **`hrmnn-net-ap`** serves `ap.hrmnn.net`, which makes the notes
   followable from Mastodon and the rest of the Fediverse as
   **`@hrmnn.net@hrmnn.net`**, without a bridge (`worker/wrangler.toml`).
 
@@ -26,24 +26,24 @@ was on the same day, and otherwise midnight (e.g. for backfilled posts).
 
 Everything a Fediverse server *reads* is a static file, written by `make`
 (`activitypub.py`). The website gets only WebFinger; everything with an
-ActivityPub id is on `social.`, because servers only trust objects on the same
+ActivityPub id is on `ap.`, because servers only trust objects on the same
 host as their actor:
 
 | URL | What |
 |---|---|
 | `hrmnn.net/.well-known/webfinger` | resolves `@hrmnn.net@hrmnn.net` to the actor |
-| `social.hrmnn.net/.well-known/webfinger` | the same file; Mastodon checks the actor's host too |
-| `social.hrmnn.net/actor` | the actor (profile, avatar, public key) |
-| `social.hrmnn.net/outbox` | every post as a `Create` |
-| `social.hrmnn.net/notes/<post>` | each post as a `Note`; its `url` is the page on `hrmnn.net` |
-| `social.hrmnn.net/feed.json` | a copy of `hrmnn.net/notes/feed.json`, read by sync |
+| `ap.hrmnn.net/.well-known/webfinger` | the same file; Mastodon checks the actor's host too |
+| `ap.hrmnn.net/actor` | the actor (profile, avatar, public key) |
+| `ap.hrmnn.net/outbox` | every post as a `Create` |
+| `ap.hrmnn.net/notes/<post>` | each post as a `Note`; its `url` is the page on `hrmnn.net` |
+| `ap.hrmnn.net/feed.json` | a copy of `hrmnn.net/notes/feed.json`, read by sync |
 
-The site's files go to `_site/`, the federation host's to `_social/`. A
+The site's files go to `_site/`, the federation host's to `_ap/`. A
 `_headers` file in each sets the content types (ActivityPub's for the actor,
 outbox and Notes). Each post page links its Note with
 `<link rel="alternate" type="application/activity+json">`, so pasting a page
 URL into Mastodon's search finds the post. Profile and post links shown on
-Mastodon go to `hrmnn.net`, so `social.` is rarely seen; opening it in a
+Mastodon go to `hrmnn.net`, so `ap.` is rarely seen; opening it in a
 browser redirects to the website.
 
 The Worker code (`worker/`) handles only what can't be static, both of them
@@ -82,7 +82,7 @@ delivery queue, and recently seen activity ids.
 
 ### 1. Move the hrmnn.net DNS zone to Cloudflare
 
-The Workers serve `hrmnn.net` itself and `social.hrmnn.net`, which requires the
+The Workers serve `hrmnn.net` itself and `ap.hrmnn.net`, which requires the
 zone on Cloudflare. In the dashboard, add the site `hrmnn.net` (Free plan), let
 it import the existing records, then switch the nameservers at the registrar
 from Fastmail's to the two Cloudflare gives you.
@@ -134,7 +134,7 @@ The "Edit Cloudflare Workers" template plus D1 covers these.
 ### 5. Merge, then set the Worker's secrets
 
 Merging deploys both Workers. Then, in the dashboard under Workers & Pages →
-`hrmnn-net-social` → Settings → Variables and Secrets, add two secrets:
+`hrmnn-net-ap` → Settings → Variables and Secrets, add two secrets:
 
 - `AP_PRIVATE_KEY`: the contents of `ap_private.pem`. Base64 of the file also
   works, if pasting multiple lines is awkward.
@@ -144,7 +144,7 @@ Merging deploys both Workers. Then, in the dashboard under Workers & Pages →
 
 Repository Settings → Webhooks → Add webhook:
 
-- Payload URL: `https://social.hrmnn.net/hooks/github`
+- Payload URL: `https://ap.hrmnn.net/hooks/github`
 - Content type: `application/json`
 - Secret: the same `GITHUB_WEBHOOK_SECRET`
 - Events: *Let me select individual events* → **Deployment statuses** only
@@ -159,9 +159,9 @@ Repository Settings → Pages → disable. Nothing deploys there anymore.
 
 ```sh
 curl -s 'https://hrmnn.net/.well-known/webfinger?resource=acct:hrmnn.net@hrmnn.net'
-curl -s 'https://social.hrmnn.net/.well-known/webfinger?resource=acct:hrmnn.net@hrmnn.net'
-curl -si https://social.hrmnn.net/actor | head -5   # content-type: application/activity+json
-curl -s https://social.hrmnn.net/followers          # {"totalItems":0,...}
+curl -s 'https://ap.hrmnn.net/.well-known/webfinger?resource=acct:hrmnn.net@hrmnn.net'
+curl -si https://ap.hrmnn.net/actor | head -5   # content-type: application/activity+json
+curl -s https://ap.hrmnn.net/followers          # {"totalItems":0,...}
 ```
 
 Then search for `@hrmnn.net@hrmnn.net` on a Mastodon account and follow. The
@@ -172,17 +172,17 @@ once the deploy finishes.
 The first sync (the first webhook, or the cron) only records the posts that
 already exist. Turning federation on doesn't re-post the archive.
 
-Logs: dashboard → `hrmnn-net-social` → Observability, or `npx wrangler tail -c worker/wrangler.toml`.
+Logs: dashboard → `hrmnn-net-ap` → Observability, or `npx wrangler tail -c worker/wrangler.toml`.
 
 ## Local development
 
 ```sh
 npm ci
 npm run typecheck && npm test           # tests run inside workerd, with a local D1
-make                                    # renders _site/ and _social/
+make                                    # renders _site/ and _ap/
 npx wrangler d1 migrations apply hrmnn-net-activitypub --local -c worker/wrangler.toml
 printf 'AP_PRIVATE_KEY="%s"\nGITHUB_WEBHOOK_SECRET="dev"\n' "$(base64 -w0 ap_private.pem)" > worker/.dev.vars
-npm run dev                             # social.hrmnn.net locally
+npm run dev                             # ap.hrmnn.net locally
 npx wrangler dev                        # the static site
 ```
 
