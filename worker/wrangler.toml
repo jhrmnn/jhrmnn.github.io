@@ -24,7 +24,7 @@ migrations_dir = "migrations"
 [triggers]
 # Retries and catch-up only: new posts go out as soon as GitHub reports the
 # deploy (the /hooks/github webhook).
-crons = ["*/10 * * * *"]
+crons = ["0 * * * *"]
 
 [observability]
 enabled = true

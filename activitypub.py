@@ -18,13 +18,11 @@ post page links its Note with <link rel="alternate">, so pasting the page URL
 into a Mastodon search finds the post.
 """
 import json
-import re
 import shutil
 import sys
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
-
-from render import md_to_html
 
 BASE_URL = 'https://hrmnn.net'
 DOMAIN = 'hrmnn.net'
@@ -42,10 +40,9 @@ AP_CONTENT_TYPE = 'application/activity+json'
 # The public half of the signing key. Committed (it's public); the private half
 # is a Cloudflare secret and never touches the repo. See worker/README.md.
 PUBLIC_KEY_PATH = Path('ap_public.pem')
-# Profile links shown as metadata fields on the actor, in this order. Keys of
-# `contact` in data/cv.yaml.
-PROFILE_FIELDS = ['URL', 'GitHub', 'Bluesky', 'ORCID']
-FIELD_LABELS = {'URL': 'Website'}
+# The profile as Fediverse servers show it. The bio is the Bluesky one.
+DISPLAY_NAME = 'Jan Hermann'
+AVATAR_URL = f'{BASE_URL}/profile-pic-web.png'
 
 WEBFINGER_HEADERS = """\
 /.well-known/webfinger
@@ -114,41 +111,35 @@ def outbox(notes):
     }
 
 
-def absolutize(html):
-    """Profile HTML is shown on other servers: make site-relative links absolute."""
-    return re.sub(r'href="([#/][^"]*)"', lambda m: f'href="{BASE_URL}/{m[1].lstrip("/")}"', html)
+def link(url, rel='nofollow noopener noreferrer'):
+    """A link written the way Mastodon writes its own: the scheme sits in an
+    invisible span, so it shows as `hrmnn.net` while its text is still the full
+    URL. Mastodon only verifies a profile field (the green check) whose link
+    text equals its href."""
+    scheme, rest = url.split('://', 1)
+    return f'<a href="{url}" rel="{rel}" target="_blank"><span class="invisible">{scheme}://</span>{rest}</a>'
 
 
-def summary(ctx):
-    """The first sentence of the homepage bio."""
-    bio = ' '.join(ctx['bio'].split())
-    first = re.split(r'(?<=\.)\s', bio, maxsplit=1)[0]
-    return f'<p>{absolutize(md_to_html(first))}</p>'
+SUMMARY = (
+    '<p>Computational chemistry &amp; physics, electrons, deep learning 🚲☕️♟️ '
+    f'Microsoft Research AI for Science · {link(BASE_URL)}</p>'
+)
+# Verified by the receiving server: it fetches the link and looks for a rel="me"
+# link back to the profile's `url` (BASE_URL), which the homepage has on the
+# name (templates/index.html.in).
+FIELDS = [('Website', link(BASE_URL, rel='me nofollow noopener noreferrer'))]
 
 
-def profile_fields(ctx):
-    fields = []
-    for key in PROFILE_FIELDS:
-        if key not in ctx.get('contact', {}):
-            continue
-        value, prefix = ctx['contact'][key]
-        href = f'{prefix}{value}'
-        fields.append({
-            'type': 'PropertyValue',
-            'name': FIELD_LABELS.get(key, key),
-            'value': f'<a href="{href}" rel="me nofollow noopener" target="_blank">{value}</a>',
-        })
-    return fields
-
-
-def actor(ctx, public_key_pem):
+def actor(public_key_pem, published=None):
+    """The actor. `published` (the first post's date) is what Mastodon shows as
+    "Joined"."""
     obj = {
         '@context': [AS_CONTEXT, SECURITY_CONTEXT],
         'id': ACTOR_URL,
         'type': 'Person',
         'preferredUsername': USERNAME,
-        'name': 'Jan Hermann',
-        'summary': summary(ctx),
+        'name': DISPLAY_NAME,
+        'summary': SUMMARY,
         'url': BASE_URL,
         'inbox': INBOX_URL,
         'outbox': OUTBOX_URL,
@@ -158,10 +149,12 @@ def actor(ctx, public_key_pem):
         'icon': {
             'type': 'Image',
             'mediaType': 'image/png',
-            'url': f'{BASE_URL}/profile-pic-web.png',
+            'url': AVATAR_URL,
         },
-        'attachment': profile_fields(ctx),
+        'attachment': [{'type': 'PropertyValue', 'name': n, 'value': v} for n, v in FIELDS],
     }
+    if published:
+        obj['published'] = published
     if public_key_pem:
         obj['publicKey'] = {'id': KEY_ID, 'owner': ACTOR_URL, 'publicKeyPem': public_key_pem}
     return obj
@@ -192,7 +185,7 @@ def site_path(url):
     return urlsplit(url).path.lstrip('/')
 
 
-def write_all(records, ctx, site_dir, ap_dir, feed_path):
+def write_all(records, site_dir, ap_dir, feed_path):
     """Write the ActivityPub documents for the post `records` (newest first):
     everything into `ap_dir`, WebFinger also into `site_dir`. `feed_path`
     (notes/feed.json, the records) is copied to ap., where the Worker's sync
@@ -206,7 +199,9 @@ def write_all(records, ctx, site_dir, ap_dir, feed_path):
     else:
         pem = None
         print(f'warning: {PUBLIC_KEY_PATH} missing; actor has no publicKey', file=sys.stderr)
-    write_json(actor(ctx, pem), ap_dir / site_path(ACTOR_URL))
+    first = min(records, key=lambda r: datetime.fromisoformat(r['date_published']), default=None)
+    published = first['date_published'] if first else None
+    write_json(actor(pem, published), ap_dir / site_path(ACTOR_URL))
     for d in (site_dir, ap_dir):
         write_json(webfinger(), d / '.well-known' / 'webfinger')
     shutil.copyfile(feed_path, ap_dir / 'feed.json')

@@ -6,6 +6,14 @@ compatibility_date = "2025-12-01"
 # Requires the hrmnn.net zone to be on this Cloudflare account
 # (worker/README.md, "Cutover"); deploys fail until it is.
 routes = [{ pattern = "hrmnn.net", custom_domain = true }]
+# Production only on hrmnn.net, not also on <name>.<subdomain>.workers.dev; PR
+# previews (build.yaml) do get workers.dev URLs, pr-<number>-hrmnn-net.….
+workers_dev = false
+preview_urls = true
 
 [assets]
 directory = "./_site"
+
+# Required by `wrangler preview` (the PR previews in build.yaml). Empty: a
+# Preview inherits everything above, and the site has no bindings to swap out.
+[previews]

@@ -25,7 +25,7 @@ import yaml
 from markupsafe import Markup
 
 import activitypub
-from common import load_ctx, strip_html
+from common import strip_html
 from render import finalize_doc, make_env, md_to_html
 
 BASE_URL = 'https://hrmnn.net'
@@ -297,9 +297,8 @@ def render_to(env, template_name, ctx, dest):
 def main(argv):
     p = argparse.ArgumentParser()
     p.add_argument('posts_dir', type=Path)
-    # The static context files (data/*): blog pages only need constant author
-    # info, but the ActivityPub actor takes its summary and profile links from
-    # cv.yaml.
+    # The static context files are accepted (so the Makefile can pass $(CTX))
+    # but unused: blog pages only need constant author info.
     p.add_argument('ctx', nargs='*', type=Path)
     p.add_argument('--generated')
     p.add_argument('-o', dest='outdir', type=Path, required=True)
@@ -343,9 +342,7 @@ def main(argv):
         a.outdir / 'notes' / 'index.html',
     )
 
-    activitypub.write_all(
-        records, load_ctx(a.ctx), a.outdir, a.ap_out, a.outdir / 'notes' / 'feed.json'
-    )
+    activitypub.write_all(records, a.outdir, a.ap_out, a.outdir / 'notes' / 'feed.json')
     (a.outdir / '_headers').write_text(FEED_HEADERS + activitypub.SITE_HEADERS)
     print(f'rendered {len(posts)} post(s) + blog index + feed + ActivityPub', file=sys.stderr)
 

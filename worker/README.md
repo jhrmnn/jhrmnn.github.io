@@ -8,6 +8,11 @@ Two Cloudflare Workers, deployed from this repository:
   followable from Mastodon and the rest of the Fediverse as
   **`@jhrmnn@hrmnn.net`**, without a bridge (`worker/wrangler.toml`).
 
+Pull requests get a preview of the website: a Workers Preview of `hrmnn-net`
+(`wrangler preview`, the `preview` job in `.github/workflows/build.yaml`),
+linked from a PR comment and deleted when the PR closes. Previews never change
+production, and the ActivityPub Worker isn't previewed.
+
 Federation has its own host so the website and the Fediverse account can move
 independently. Once someone follows, the actor's address is permanent (servers
 store the account under it), so it lives on a name that only has to keep
@@ -68,9 +73,10 @@ messages:
 What triggers sending: the `deploy` job runs in the GitHub environment
 `production`, so when it succeeds GitHub sends a `deployment_status` event. The
 repository webhook forwards that event to `POST /hooks/github`, which checks
-GitHub's signature and runs sync right away. A cron trigger every 10 minutes
-retries failed deliveries with exponential backoff, for up to about 2.5 days. It
-also re-runs sync in case a webhook got lost. Sync is idempotent, so running it
+GitHub's signature and runs sync right away. An hourly cron trigger retries
+failed deliveries with exponential backoff (a retry that's due waits for the
+next run), for up to about 2.5 days. It also re-runs sync in case a webhook got
+lost, and sends what didn't fit into one run (see Limits). Sync is idempotent, so running it
 again sends nothing new.
 
 `GET /followers` returns the follower count only, not the list.
@@ -133,8 +139,8 @@ deploy job applies the migrations.
 
 ### 4. Cloudflare API token
 
-The repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
-already exist for the PR previews. The token additionally needs:
+The repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are
+used by the deploy and the PR previews. The token needs:
 
 - *Account → Workers Scripts: Edit*
 - *Account → D1: Edit*
