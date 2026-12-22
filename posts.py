@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Render the blog: each `posts/YYYY-MM-DD-slug.md` into an h-entry permalink
-page at `notes/YYYY-MM-DD-slug/index.html`, plus an h-feed index at
-`notes/index.html`.
+"""Render the blog. Each `posts/YYYY-MM-DD-slug.md` becomes a post record
+(`notes/YYYY-MM-DD-slug/post.json`, all of them in `notes/feed.json`), and
+everything else is rendered from the records: an h-entry permalink page at
+`notes/YYYY-MM-DD-slug/index.html`, an h-feed index at `notes/index.html`, and
+the ActivityPub documents (activitypub.py).
 
 Emits IndieWeb microformats2 markup (h-card on the home page, h-entry here) so
 the notes are machine-readable to feed readers and other consumers. Reuses the
@@ -9,16 +11,21 @@ Jinja environment and output normalisation from `render.py` so blog pages come
 out identical in style to the rest of the site.
 """
 import argparse
+import html
+import json
 import re
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime, time
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import yaml
 from markupsafe import Markup
 
+import activitypub
+from common import load_ctx, strip_html
 from render import finalize_doc, make_env, md_to_html
 
 BASE_URL = 'https://hrmnn.net'
@@ -27,6 +34,16 @@ BULLET_RE = re.compile(r'[-*]\s')
 ORDERED_RE = re.compile(r'\d+\.\s')
 ORDERED_PREFIX_RE = re.compile(r'^\d+\.\s*')
 TRAILING_BREAKS_RE = re.compile(r'(?:<br>)+$')
+BLOCK_START_RE = re.compile(r'<(?:p|h\d|blockquote|ul|ol)\b[^>]*>')
+FEED_URL = f'{BASE_URL}/notes/feed.json'
+AUTHOR = {'name': 'Jan Hermann', 'url': BASE_URL, 'avatar': f'{BASE_URL}/profile-pic-web.png'}
+FEED_HEADERS = """\
+/notes/feed.json
+  Content-Type: application/feed+json
+  Access-Control-Allow-Origin: *
+/notes/*/post.json
+  Access-Control-Allow-Origin: *
+"""
 
 
 def join_paragraph(lines):
@@ -136,7 +153,21 @@ def git_dates(path):
     return out[-1], out[0]  # git log is newest-first: oldest, newest
 
 
+def publication_date(day, first_commit):
+    """When a post was published, as a full ISO-8601 timestamp. The day is the
+    one in the filename, which the author chose and the permalink carries. The
+    time comes from the first commit when that commit falls on the same day, so
+    a post committed as it's written gets its real time. A post committed on a
+    later day (backfilled, or not committed yet in local dev) gets midnight
+    Berlin time on its own day, rather than the day it happened to be committed."""
+    if first_commit and datetime.fromisoformat(first_commit).date() == day:
+        return first_commit
+    return datetime.combine(day, time(), ZoneInfo('Europe/Berlin')).isoformat()
+
+
 def parse_post(path):
+    """Read one `posts/YYYY-MM-DD-slug.md` into its post record (see
+    `post_record`). Everything else about the post derives from the record."""
     text = path.read_text()
     meta = {}
     body = text
@@ -147,49 +178,114 @@ def parse_post(path):
     if not m:
         sys.exit(f'error: post filename must be YYYY-MM-DD-slug.md: {path.name}')
     year, month, day, _slug = m.groups()
-    date = datetime(int(year), int(month), int(day))
-    # URL segment is the full filename stem (date + slug), e.g.
-    # 2026-05-05-consciousness, so the date lives in the permalink too.
-    segment = path.stem
-    # Timestamps come from git: the first commit is publication, the latest is
-    # the last edit. dt-published thus carries a real time (not just the
-    # filename's midnight) and, when a post has been committed more than once,
-    # dt-updated advertises a newer timestamp that drives the "updated" badge.
-    # Falls back to the filename date for an as-yet-uncommitted post (local dev).
+    # The permalink is the full filename stem (date + slug), e.g.
+    # /notes/2026-05-05-consciousness/, so the date lives in the URL too.
+    canonical = f'{BASE_URL}/notes/{path.stem}/'
+    # Timestamps come from git: the first commit pins the publication time (see
+    # publication_date), the latest is the last edit. When a post has been
+    # committed more than once, the edit time becomes date_modified, which
+    # drives the page's "updated" badge and an Update to followers.
     first_commit, last_commit = git_dates(path)
-    published = first_commit or date.strftime('%Y-%m-%d')
+    published = publication_date(date(int(year), int(month), int(day)), first_commit)
     updated = last_commit if first_commit and last_commit != first_commit else None
-    # An explicit `title:` in front matter wins; otherwise a leading level-1
-    # heading in the body is promoted to the title (and dropped from the body).
+    # Optional: a post with a title is an article, one without is a note (a
+    # short, status-style post). An explicit `title:` in front matter wins;
+    # otherwise a leading level-1 heading in the body is promoted to the title
+    # (and dropped from the body).
     title = meta.get('title')
     if title is None:
         title, body = extract_leading_title(body)
+    return post_record(
+        canonical,
+        title,
+        md_blocks_to_html(body),
+        published,
+        updated,
+        activitypub.note_id(path.stem),
+    )
+
+
+def display_date(timestamp):
+    return datetime.fromisoformat(timestamp).strftime('%-d %B %Y')
+
+
+def page(record):
+    """What the page templates see for a post: the record's values, plus
+    display-only forms computed from them. Nothing here comes from anywhere
+    but the record."""
+    path = urlsplit(record['url']).path
     return {
-        'segment': segment,
+        'record': record,
+        'segment': path.strip('/').split('/')[-1],
         # Relative permalink for in-page links and u-url, so navigation works on
         # any deployment (production, Cloudflare preview, local); the canonical
-        # absolute URL lives below.
-        'url': f'/notes/{segment}/',
-        'canonical': f'{BASE_URL}/notes/{segment}/',
-        # Optional: a post with a title is an article, one without is a note (a
-        # short, status-style post). The templates omit p-name when absent so
-        # microformats2 parsers treat it as a note. Sourced from `title:` front
-        # matter or a leading level-1 heading (see above).
-        'title': title,
-        # dt-published timestamp (full ISO-8601 from git); the display string and
-        # the sort key stay on the filename date, which is the canonical day and
-        # already lives in the permalink.
-        'datetime': published,
-        'date_display': date.strftime('%-d %B %Y'),
-        'date': date,
-        # Full ISO-8601 (with time) so each subsequent edit is a distinct
-        # dt-updated value; None when the post hasn't been edited.
-        'updated': updated,
+        # absolute URL is next.
+        'url': path,
+        'canonical': record['url'],
+        # The post's ActivityStreams Note, advertised from the page via
+        # <link rel="alternate">.
+        'note_url': record['_activitypub']['note'],
+        # The templates omit p-name when absent so microformats2 parsers treat
+        # the post as a note.
+        'title': record.get('title'),
+        'datetime': record['date_published'],
+        'date_display': display_date(record['date_published']),
+        'updated': record.get('date_modified'),
         'updated_display': (
-            datetime.fromisoformat(updated).strftime('%-d %B %Y') if updated else None
+            display_date(record['date_modified']) if record.get('date_modified') else None
         ),
-        'content_html': Markup(md_blocks_to_html(body)),
+        'content_html': Markup(record['content_html']),
     }
+
+
+def html_to_text(content_html):
+    """Plain text of a post's HTML, for channels that don't take HTML (e.g. a
+    Bluesky post): block starts become paragraph breaks, list items dashes,
+    <br> a newline."""
+    text = re.sub(r'<br\s*/?>', '\n', content_html)
+    text = BLOCK_START_RE.sub('\n\n', text)
+    text = re.sub(r'<li\b[^>]*>', '\n- ', text)
+    text = html.unescape(strip_html(text))
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
+
+
+def post_record(canonical, title, content_html, published, updated, note_url):
+    """A post as a protocol-neutral record, written to notes/<segment>/post.json
+    and collected in notes/feed.json. Every published form derives from it: the
+    page, the ActivityPub Note (activitypub.py), and any later channel such as
+    Bluesky. The Worker announces changes by comparing these records.
+
+    Shaped as a JSON Feed 1.1 item (https://jsonfeed.org/version/1.1), so the
+    collection doubles as a feed for readers. What only one channel needs goes
+    in an underscore extension, as JSON Feed allows."""
+    record = {'id': canonical, 'url': canonical}
+    if title:
+        record['title'] = title
+    record['content_html'] = content_html
+    record['content_text'] = html_to_text(content_html)
+    record['date_published'] = published
+    if updated:
+        record['date_modified'] = updated
+    record['_activitypub'] = {'note': note_url}
+    return record
+
+
+def feed(records):
+    """notes/feed.json: every post record, newest first, as a JSON Feed."""
+    return {
+        'version': 'https://jsonfeed.org/version/1.1',
+        'title': 'Jan Hermann · Notes',
+        'home_page_url': f'{BASE_URL}/notes/',
+        'feed_url': FEED_URL,
+        'language': 'en',
+        'authors': [AUTHOR],
+        'items': records,
+    }
+
+
+def write_json(obj, dest):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
 
 def render_to(env, template_name, ctx, dest):
@@ -201,11 +297,14 @@ def render_to(env, template_name, ctx, dest):
 def main(argv):
     p = argparse.ArgumentParser()
     p.add_argument('posts_dir', type=Path)
-    # The static context files are accepted (so the Makefile can pass $(CTX))
-    # but unused: blog pages only need constant author info.
+    # The static context files (data/*): blog pages only need constant author
+    # info, but the ActivityPub actor takes its summary and profile links from
+    # cv.yaml.
     p.add_argument('ctx', nargs='*', type=Path)
     p.add_argument('--generated')
     p.add_argument('-o', dest='outdir', type=Path, required=True)
+    # The federation host's files (ap.hrmnn.net, see activitypub.py).
+    p.add_argument('--ap-out', type=Path, required=True)
     a = p.parse_args(argv)
 
     now = (
@@ -216,11 +315,18 @@ def main(argv):
     )
     settings = {'now': now, 'generated': a.generated}
 
-    posts = sorted(
+    # First the records, newest first: they are the source for everything
+    # below. Then the pages, the feed and the ActivityPub documents (plus the
+    # actor), all derived from them, and the content types that go with them.
+    records = sorted(
         (parse_post(f) for f in a.posts_dir.glob('*.md')),
-        key=lambda x: x['date'],
+        key=lambda r: datetime.fromisoformat(r['date_published']),
         reverse=True,
     )
+    posts = [page(r) for r in records]
+    for post in posts:
+        write_json(post['record'], a.outdir / 'notes' / post['segment'] / 'post.json')
+    write_json(feed(records), a.outdir / 'notes' / 'feed.json')
 
     env = make_env('templates/post.html.in')  # HTML env, shared with the index
     for post in posts:
@@ -236,7 +342,12 @@ def main(argv):
         {'posts': posts, 'settings': settings},
         a.outdir / 'notes' / 'index.html',
     )
-    print(f'rendered {len(posts)} post(s) + blog index', file=sys.stderr)
+
+    activitypub.write_all(
+        records, load_ctx(a.ctx), a.outdir, a.ap_out, a.outdir / 'notes' / 'feed.json'
+    )
+    (a.outdir / '_headers').write_text(FEED_HEADERS + activitypub.SITE_HEADERS)
+    print(f'rendered {len(posts)} post(s) + blog index + feed + ActivityPub', file=sys.stderr)
 
 
 if __name__ == '__main__':

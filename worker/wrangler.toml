@@ -1,0 +1,34 @@
+# ap.hrmnn.net: the ActivityPub side of the site. Its static files (actor,
+# outbox, one Note per post, WebFinger; rendered into _ap/ by `make`) plus
+# the two parts that can't be static: the inbox (receiving Follow/Undo) and
+# delivery (sending Create/Update/Delete to followers). See README.md here.
+# Paths below are relative to this file.
+name = "hrmnn-net-ap"
+main = "index.ts"
+compatibility_date = "2025-12-01"
+# Requires the hrmnn.net zone to be on this Cloudflare account.
+routes = [{ pattern = "ap.hrmnn.net", custom_domain = true }]
+
+[assets]
+directory = "../_ap"
+binding = "ASSETS"
+# Everything is a static file except these, which reach the Worker first.
+run_worker_first = ["/inbox", "/followers", "/hooks/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hrmnn-net-activitypub"
+database_id = "ffbda940-fd7b-4006-bd23-46b575cbba52"
+migrations_dir = "migrations"
+
+[triggers]
+# Retries and catch-up only: new posts go out as soon as GitHub reports the
+# deploy (the /hooks/github webhook).
+crons = ["*/10 * * * *"]
+
+[observability]
+enabled = true
+
+# Secrets (set in the dashboard, never here):
+#   AP_PRIVATE_KEY          PKCS#8 PEM of the key whose public half is ap_public.pem
+#   GITHUB_WEBHOOK_SECRET   the secret of the repository's deployment_status webhook

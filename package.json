@@ -1,0 +1,18 @@
+{
+  "name": "hrmnn-net-worker",
+  "private": true,
+  "description": "Cloudflare Workers for hrmnn.net (static site) and ap.hrmnn.net (ActivityPub)",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev -c worker/wrangler.toml",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.1",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.1"
+  }
+}

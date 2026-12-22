@@ -1,0 +1,49 @@
+// POST /hooks/github: the repository's webhook for `deployment_status`
+// events. When the `deploy` job (GitHub environment "production") succeeds,
+// the new static files are live, so sync and send right away. The payload is
+// only a trigger: sync reads the deployed files, not the event.
+
+import { deliverDue } from './delivery';
+import { sync } from './sync';
+import { Env } from './types';
+
+const ENVIRONMENT = 'production';
+
+function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null {
+  if (!/^([0-9a-f]{2})+$/i.test(hex)) return null;
+  return new Uint8Array(hex.match(/../g)!.map((h) => parseInt(h, 16)));
+}
+
+// Check X-Hub-Signature-256 (HMAC-SHA256 of the raw body) in constant time.
+export async function verifyGitHubSignature(secret: string, body: string, header: string | null): Promise<boolean> {
+  if (!secret || !header?.startsWith('sha256=')) return false;
+  const mac = hexToBytes(header.slice('sha256='.length));
+  if (!mac) return false;
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  return crypto.subtle.verify('HMAC', key, mac, enc.encode(body));
+}
+
+export async function runSync(env: Env): Promise<void> {
+  const report = await sync(env);
+  console.log(`sync: ${JSON.stringify(report)}`);
+  const sent = await deliverDue(env);
+  console.log(`deliver: ${JSON.stringify(sent)}`);
+}
+
+export async function githubHook(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const body = await request.text();
+  if (!(await verifyGitHubSignature(env.GITHUB_WEBHOOK_SECRET, body, request.headers.get('x-hub-signature-256')))) {
+    return new Response('Unauthorized', { status: 401 });
+  }
+  const event = request.headers.get('x-github-event');
+  if (event === 'ping') return new Response('pong');
+  if (event !== 'deployment_status') return new Response(null, { status: 204 });
+
+  const payload = JSON.parse(body);
+  if (payload.deployment_status?.state !== 'success' || payload.deployment?.environment !== ENVIRONMENT) {
+    return new Response(null, { status: 204 });
+  }
+  ctx.waitUntil(runSync(env));
+  return new Response(null, { status: 202 });
+}

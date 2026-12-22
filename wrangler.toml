@@ -1,0 +1,11 @@
+# hrmnn.net: the static website, rendered into _site/ by `make`. Static files
+# only, no code: federation is a separate Worker on ap.hrmnn.net
+# (worker/wrangler.toml, worker/README.md), so either can move without the other.
+name = "hrmnn-net"
+compatibility_date = "2025-12-01"
+# Requires the hrmnn.net zone to be on this Cloudflare account
+# (worker/README.md, "Cutover"); deploys fail until it is.
+routes = [{ pattern = "hrmnn.net", custom_domain = true }]
+
+[assets]
+directory = "./_site"
