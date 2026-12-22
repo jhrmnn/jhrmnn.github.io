@@ -9,3 +9,7 @@ routes = [{ pattern = "hrmnn.net", custom_domain = true }]
 
 [assets]
 directory = "./_site"
+
+# Required by `wrangler preview` (the PR previews in build.yaml). Empty: a
+# Preview inherits everything above, and the site has no bindings to swap out.
+[previews]
