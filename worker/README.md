@@ -99,8 +99,19 @@ Before switching, check that the imported records include:
   what verifies the Bluesky handle `hrmnn.net`. If it's missing, the handle
   shows as invalid. Copy it from Fastmail's DNS settings, or look it up with
   `dig TXT _atproto.hrmnn.net` before switching.
-- Drop the old GitHub Pages `A`/`CNAME` records for `hrmnn.net`. Each Worker
-  deploy creates its own record for its custom domain.
+- **Everything else Fastmail set up**: the `mta-sts` `A` records, the
+  `_mta-sts` and `_smtp._tls` `CNAME`s (encrypted mail delivery and its
+  reports), and the wildcard `*.hrmnn.net` `A` and `MX`. Cloudflare's import
+  can miss some of these, so compare with Fastmail's zone export.
+- **Other subdomains**, e.g. a `CNAME` to `jhrmnn.github.io` for another
+  GitHub Pages site.
+- **Proxy status**: everything *DNS only*. The import may turn the cloud on for
+  `A`, `AAAA` and `CNAME` records; for the DKIM `CNAME`s that breaks mail
+  signing. Keep the GitHub Pages `A`/`AAAA` records for `hrmnn.net` and the
+  `www` `CNAME` as they are (DNS only), so the site keeps working until the
+  cutover in step 5.
+- If DNSSEC is on at the registrar, turn it off before switching nameservers
+  and enable Cloudflare's afterwards.
 
 ### 2. Signing key
 
@@ -133,8 +144,13 @@ The "Edit Cloudflare Workers" template plus D1 covers these.
 
 ### 5. Merge, then set the Worker's secrets
 
-Merging deploys both Workers. Then, in the dashboard under Workers & Pages →
-`hrmnn-net-ap` → Settings → Variables and Secrets, add two secrets:
+Merging deploys both Workers. The site Worker's deploy fails while the GitHub
+Pages `A`/`AAAA` records for `hrmnn.net` still exist, since a custom domain
+needs the name to itself: delete them, then re-run the failed `deploy` job. The
+site is unreachable for the minute in between.
+
+Then, in the dashboard under Workers & Pages → `hrmnn-net-ap` → Settings →
+Variables and Secrets, add two secrets:
 
 - `AP_PRIVATE_KEY`: the contents of `ap_private.pem`. Base64 of the file also
   works, if pasting multiple lines is awkward.
@@ -153,7 +169,20 @@ GitHub sends a `ping` right away, which should show a green tick.
 
 ### 7. Turn off GitHub Pages
 
-Repository Settings → Pages → disable. Nothing deploys there anymore.
+Repository Settings → Pages → disable. Nothing deploys there anymore. If
+another repository serves a subdomain from GitHub Pages, check it still works.
+
+### 8. Redirect www to hrmnn.net
+
+The Workers answer only for `hrmnn.net` and `ap.hrmnn.net`; `www` is a
+Cloudflare redirect rule:
+
+1. DNS: set the `www` `CNAME` (to `hrmnn.net`) to *Proxied*. Redirect rules
+   only apply to traffic through Cloudflare.
+2. Rules → Templates → *Redirect from WWW to root*. That creates a redirect rule
+   for hostname `www.hrmnn.net` to
+   `concat("https://hrmnn.net", http.request.uri.path)`, status 301, keeping
+   the query string.
 
 ## Checking it
 
@@ -162,6 +191,7 @@ curl -s 'https://hrmnn.net/.well-known/webfinger?resource=acct:hrmnn.net@hrmnn.n
 curl -s 'https://ap.hrmnn.net/.well-known/webfinger?resource=acct:hrmnn.net@hrmnn.net'
 curl -si https://ap.hrmnn.net/actor | head -5   # content-type: application/activity+json
 curl -s https://ap.hrmnn.net/followers          # {"totalItems":0,...}
+curl -sI https://www.hrmnn.net/notes/ | grep -i location  # https://hrmnn.net/notes/
 ```
 
 Then search for `@hrmnn.net@hrmnn.net` on a Mastodon account and follow. The
