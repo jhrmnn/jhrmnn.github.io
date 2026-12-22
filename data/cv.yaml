@@ -112,7 +112,6 @@ contact:
   Google Scholar: [5TjVq0YAAAAJ, "https://scholar.google.com/citations?user="]
   GitHub: [jhrmnn, https://github.com/]
   Bluesky: [hrmnn.net, https://bsky.app/profile/]
-  Mastodon: ["@jhrmnn", https://mastodon.social/]
   LinkedIn: [jhrmnn, https://www.linkedin.com/in/]
   Strava: [jhrmnn, https://www.strava.com/athletes/]
   Goodreads: [jhrmnn, https://www.goodreads.com/]
@@ -120,7 +119,7 @@ contact:
 links:
   research: [Google Scholar, ORCID]
   code: [GitHub]
-  social: [Bluesky, Mastodon, LinkedIn]
+  social: [Bluesky, LinkedIn]
   cycling: [Strava]
   books: [Goodreads]
   chess: [Lichess]
