@@ -1,6 +1,7 @@
 // The outgoing queue, kept in D1. Activities are stored once; each (activity,
 // inbox) pair is a delivery row. A run claims due rows, POSTs them signed, and
-// deletes them on success or reschedules them with exponential backoff.
+// deletes them on success or reschedules them with exponential backoff. Each is
+// signed as the actor it names, since servers reject any other signer.
 
 import { signedFetch } from './httpsig';
 import { Env, Json } from './types';
@@ -73,7 +74,7 @@ export async function deliverDue(env: Env): Promise<DeliveryReport> {
       const body = bodyOf.get(row.activity);
       if (body === undefined) return { row, status: 0, error: 'activity missing' };
       try {
-        const res = await signedFetch(env, row.inbox, { method: 'POST', body });
+        const res = await signedFetch(env, row.inbox, { method: 'POST', body, actor: JSON.parse(body).actor });
         return { row, status: res.status, error: res.ok ? null : `HTTP ${res.status}` };
       } catch (e) {
         return { row, status: 0, error: (e as Error).message };

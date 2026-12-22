@@ -2,14 +2,18 @@
 
 Federation lives on its own host, ap.hrmnn.net, so the website and the
 Fediverse presence can move independently. The handle is
-@jhrmnn@hrmnn.net: WebFinger on hrmnn.net (and identically on ap.) points
-to the actor on ap. Everything with an ActivityPub id is under ap.,
+@janh@hrmnn.net, the personal account (work is @jhrmnn@mastodon.social):
+WebFinger on hrmnn.net (and identically on ap.) points to the actor on ap.
+Everything with an ActivityPub id is under ap.,
 because servers only trust objects on the same host as their actor:
 
-  ap.hrmnn.net/actor          the actor (profile, public key)
-  ap.hrmnn.net/outbox         every post as a Create
-  ap.hrmnn.net/notes/<post>   each post as a Note; its `url` is the page
-  ap.hrmnn.net/inbox, /followers  handled by the Worker (worker/)
+  ap.hrmnn.net/janh/actor         the actor (profile, public key)
+  ap.hrmnn.net/janh/outbox        every post as a Create
+  ap.hrmnn.net/janh/notes/<post>  each post as a Note; its `url` is the page
+  ap.hrmnn.net/inbox, /janh/followers  handled by the Worker (worker/)
+
+The account's own documents sit under its name, so another account could be
+added next to it.
 
 These are written to their own output directory (`_ap/`), which the
 federation Worker serves; the website (`_site/`) only gets WebFinger. Notes are
@@ -27,12 +31,13 @@ from urllib.parse import urlsplit
 BASE_URL = 'https://hrmnn.net'
 DOMAIN = 'hrmnn.net'
 AP_URL = 'https://ap.hrmnn.net'
-USERNAME = 'jhrmnn'  # the handle is @jhrmnn@hrmnn.net
-ACTOR_URL = f'{AP_URL}/actor'
+USERNAME = 'janh'  # the handle is @janh@hrmnn.net
+ACCOUNT_URL = f'{AP_URL}/{USERNAME}'
+ACTOR_URL = f'{ACCOUNT_URL}/actor'
 KEY_ID = f'{ACTOR_URL}#main-key'
 INBOX_URL = f'{AP_URL}/inbox'
-OUTBOX_URL = f'{AP_URL}/outbox'
-FOLLOWERS_URL = f'{AP_URL}/followers'
+OUTBOX_URL = f'{ACCOUNT_URL}/outbox'
+FOLLOWERS_URL = f'{ACCOUNT_URL}/followers'
 AS_CONTEXT = 'https://www.w3.org/ns/activitystreams'
 SECURITY_CONTEXT = 'https://w3id.org/security/v1'
 AS_PUBLIC = 'https://www.w3.org/ns/activitystreams#Public'
@@ -40,7 +45,7 @@ AP_CONTENT_TYPE = 'application/activity+json'
 # The public half of the signing key. Committed (it's public); the private half
 # is a Cloudflare secret and never touches the repo. See worker/README.md.
 PUBLIC_KEY_PATH = Path('ap_public.pem')
-# The profile as Fediverse servers show it. The bio is the Bluesky one.
+# The profile as Fediverse servers show it.
 DISPLAY_NAME = 'Jan Hermann'
 AVATAR_URL = f'{BASE_URL}/profile-pic-web.png'
 
@@ -54,7 +59,7 @@ SITE_HEADERS = WEBFINGER_HEADERS
 # _ap/_headers: the ActivityPub content type, which Mastodon requires.
 AP_HEADERS = WEBFINGER_HEADERS + ''.join(
     f'{path}\n  Content-Type: {AP_CONTENT_TYPE}\n  Access-Control-Allow-Origin: *\n'
-    for path in ['/actor', '/outbox', '/notes/*']
+    for path in [f'/{USERNAME}/actor', f'/{USERNAME}/outbox', f'/{USERNAME}/notes/*']
 )
 # Someone opening ap.hrmnn.net in a browser lands on the website.
 AP_REDIRECTS = f'/ {BASE_URL}/ 301\n'
@@ -62,7 +67,7 @@ AP_REDIRECTS = f'/ {BASE_URL}/ 301\n'
 
 def note_id(segment):
     """The id (and URL) of a post's Note."""
-    return f'{AP_URL}/notes/{segment}'
+    return f'{ACCOUNT_URL}/notes/{segment}'
 
 
 def note(record):
@@ -121,8 +126,9 @@ def link(url, rel='nofollow noopener noreferrer'):
 
 
 SUMMARY = (
-    '<p>Computational chemistry &amp; physics, electrons, deep learning 🚲☕️♟️ '
-    f'Microsoft Research AI for Science · {link(BASE_URL)}</p>'
+    '<p>Personal notes and thoughts 🚲☕️♟️ Work: '
+    '<a href="https://mastodon.social/@jhrmnn" rel="nofollow noopener noreferrer" target="_blank">'
+    '@jhrmnn@mastodon.social</a></p>'
 )
 # Verified by the receiving server: it fetches the link and looks for a rel="me"
 # link back to the profile's `url` (BASE_URL), which the homepage has on the

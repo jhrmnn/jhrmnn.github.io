@@ -6,7 +6,8 @@ Two Cloudflare Workers, deployed from this repository:
   (`wrangler.toml` at the repository root).
 - **`hrmnn-net-ap`** serves `ap.hrmnn.net`, which makes the notes
   followable from Mastodon and the rest of the Fediverse as
-  **`@jhrmnn@hrmnn.net`**, without a bridge (`worker/wrangler.toml`).
+  **`@janh@hrmnn.net`**, without a bridge (`worker/wrangler.toml`). This is the
+  personal account; work is `@jhrmnn@mastodon.social`.
 
 Pull requests get a preview of the website: a Workers Preview of `hrmnn-net`
 (`wrangler preview`, the `preview` job in `.github/workflows/build.yaml`),
@@ -17,6 +18,13 @@ Federation has its own host so the website and the Fediverse account can move
 independently. Once someone follows, the actor's address is permanent (servers
 store the account under it), so it lives on a name that only has to keep
 serving ActivityPub, not the website.
+
+The account was `@jhrmnn@hrmnn.net` (actor `ap.hrmnn.net/actor`) until December
+2026. Mastodon doesn't follow a username change, so `@janh` is a new account
+with its own ids, and migration `0002` deletes the old one from its followers'
+servers. The `jhrmnn` name is kept free for a possible self-hosted work account.
+Until then, looking up the old handle finds `@janh`, since WebFinger always
+answers with the one account.
 
 ## How it works
 
@@ -36,11 +44,11 @@ host as their actor:
 
 | URL | What |
 |---|---|
-| `hrmnn.net/.well-known/webfinger` | resolves `@jhrmnn@hrmnn.net` to the actor |
+| `hrmnn.net/.well-known/webfinger` | resolves `@janh@hrmnn.net` to the actor |
 | `ap.hrmnn.net/.well-known/webfinger` | the same file; Mastodon checks the actor's host too |
-| `ap.hrmnn.net/actor` | the actor (profile, avatar, public key) |
-| `ap.hrmnn.net/outbox` | every post as a `Create` |
-| `ap.hrmnn.net/notes/<post>` | each post as a `Note`; its `url` is the page on `hrmnn.net` |
+| `ap.hrmnn.net/janh/actor` | the actor (profile, avatar, public key) |
+| `ap.hrmnn.net/janh/outbox` | every post as a `Create` |
+| `ap.hrmnn.net/janh/notes/<post>` | each post as a `Note`; its `url` is the page on `hrmnn.net` |
 | `ap.hrmnn.net/feed.json` | a copy of `hrmnn.net/notes/feed.json`, read by sync |
 
 The site's files go to `_site/`, the federation host's to `_ap/`. A
@@ -79,7 +87,7 @@ next run), for up to about 2.5 days. It also re-runs sync in case a webhook got
 lost, and sends what didn't fit into one run (see Limits). Sync is idempotent, so running it
 again sends nothing new.
 
-`GET /followers` returns the follower count only, not the list.
+`GET /janh/followers` returns the follower count only, not the list.
 
 State lives in D1 (`worker/migrations/`): followers, what was announced, the
 delivery queue, and recently seen activity ids.
@@ -193,15 +201,15 @@ Cloudflare redirect rule:
 ## Checking it
 
 ```sh
-curl -s 'https://hrmnn.net/.well-known/webfinger?resource=acct:jhrmnn@hrmnn.net'
-curl -s 'https://ap.hrmnn.net/.well-known/webfinger?resource=acct:jhrmnn@hrmnn.net'
-curl -si https://ap.hrmnn.net/actor | head -5   # content-type: application/activity+json
-curl -s https://ap.hrmnn.net/followers          # {"totalItems":0,...}
+curl -s 'https://hrmnn.net/.well-known/webfinger?resource=acct:janh@hrmnn.net'
+curl -s 'https://ap.hrmnn.net/.well-known/webfinger?resource=acct:janh@hrmnn.net'
+curl -si https://ap.hrmnn.net/janh/actor | head -5   # content-type: application/activity+json
+curl -s https://ap.hrmnn.net/janh/followers          # {"totalItems":0,...}
 curl -sI https://www.hrmnn.net/notes/ | grep -i location  # https://hrmnn.net/notes/
 ```
 
-Then search for `@jhrmnn@hrmnn.net` on a Mastodon account and follow. The
-follow should be accepted within seconds, and the count at `/followers`
+Then search for `@janh@hrmnn.net` on a Mastodon account and follow. The
+follow should be accepted within seconds, and the count at `/janh/followers`
 should go up. The next post you push shows up in that account's home timeline
 once the deploy finishes.
 
