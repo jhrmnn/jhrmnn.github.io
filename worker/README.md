@@ -155,8 +155,10 @@ used by the deploy and the PR previews. The token needs:
 - *Account → Workers Scripts: Edit*
 - *Account → D1: Edit*
 - *Zone (hrmnn.net) → Workers Routes: Edit*
+- *Account → Workers R2 Storage: Edit*, only for the Bluesky account's server
+  (`pds/README.md`)
 
-The "Edit Cloudflare Workers" template plus D1 covers these.
+The "Edit Cloudflare Workers" template plus D1 covers the rest.
 
 ### 5. Merge, then set the Worker's secrets
 

@@ -15,4 +15,3 @@ node_modules/
 # The Bluesky account's server: its signing key and other secrets.
 /pds/.dev.vars
 /pds/.wrangler/
-/pds/worker-configuration.d.ts

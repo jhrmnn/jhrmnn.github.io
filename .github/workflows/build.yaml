@@ -256,7 +256,7 @@ jobs:
       - run: npm test
   pds-check:
     # Typecheck and bundle the Bluesky account's server (pds/). Nothing waits for
-    # it: it's deployed by hand (pds/README.md), so it can't hold up the site.
+    # it: pds.yaml deploys it, started by hand, so it can't hold up the site.
     runs-on: ubuntu-latest
     defaults:
       run:

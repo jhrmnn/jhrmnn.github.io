@@ -4,16 +4,18 @@
   "description": "Cloudflare Worker for jan.hrmnn.net: the Bluesky account's own server (Cirrus)",
   "type": "module",
   "scripts": {
-    "deploy": "wrangler deploy",
+    "deploy": "node deploy.mjs",
     "dev": "wrangler dev",
     "typecheck": "tsc --noEmit",
-    "check": "tsc --noEmit && wrangler deploy --dry-run"
+    "check": "node --check deploy.mjs && tsc --noEmit && wrangler deploy --dry-run"
   },
   "dependencies": {
     "@getcirrus/pds": "0.20.2"
   },
   "devDependencies": {
+    "@atproto/crypto": "^0.4.5",
     "@cloudflare/workers-types": "^5.20261217.1",
+    "bcryptjs": "^3.0.3",
     "typescript": "^7.1.2",
     "wrangler": "^4.176.1"
   }

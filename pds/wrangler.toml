@@ -1,0 +1,49 @@
+# jan.hrmnn.net: the server (PDS) behind the Bluesky account @jan.hrmnn.net.
+# Deployed by deploy.mjs, which also sets the secrets. See README.md here.
+name = "hrmnn-net-pds"
+main = "index.ts"
+compatibility_date = "2025-12-02"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+routes = [{ pattern = "jan.hrmnn.net", custom_domain = true }]
+
+[vars]
+# Permanent: the account's identity is this hostname.
+PDS_HOSTNAME = "jan.hrmnn.net"
+DID = "did:web:jan.hrmnn.net"
+HANDLE = "jan.hrmnn.net"
+INITIAL_ACTIVE = "true"
+# Western Europe. Never change it to or from "eu", which would start over with an
+# empty account.
+DATA_LOCATION = "weur"
+
+# The account: every post, follow and like.
+[[durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "AccountDurableObject"
+
+# Cirrus's "spaces" feature. Off (SPACES_ENABLED isn't set), but its template
+# binds them, so upgrades expect them.
+[[durable_objects.bindings]]
+name = "SPACES"
+class_name = "SpaceDurableObject"
+
+[[durable_objects.bindings]]
+name = "SPACES_INDEX"
+class_name = "SpaceIndexDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AccountDurableObject"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["SpaceDurableObject", "SpaceIndexDurableObject"]
+
+# Images. The first deploy creates the bucket.
+[[r2_buckets]]
+binding = "BLOBS"
+bucket_name = "hrmnn-net-pds-blobs"
+
+[observability]
+enabled = true

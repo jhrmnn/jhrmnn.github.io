@@ -13,65 +13,54 @@ account `@hrmnn.net` isn't affected; it stays on Bluesky's servers.
   Bluesky's directory, but it's **permanent**: another hostname means a new
   account.
 
-It's deployed by hand, not by CI. It rarely changes, and an unrelated push to the
-site shouldn't restart it. CI only checks that it builds.
+It's deployed by the **Deploy PDS** workflow (`.github/workflows/pds.yaml`), which
+only runs when started by hand. The server rarely changes, and an unrelated push
+to the site shouldn't restart it. Ordinary CI only checks that it builds.
 
 ## Setup (one-time)
 
-Do this on your own computer, never in a cloud session, since it creates the
-account's keys. Needs Node 22.
+Needs a browser, and a terminal for one command.
 
 1. In the Cloudflare dashboard, enable **R2** (free tier, but it asks for a
    payment method).
-2. Run the wizard:
+2. Still there, edit the API token that GitHub uses (My Profile → API Tokens, or
+   Manage Account → Account API Tokens) and add *Account → Workers R2 Storage:
+   Edit*.
+3. Generate the account's signing key:
 
    ```sh
-   cd pds
-   npm ci
-   npx wrangler login
-   npx pds init
+   openssl rand -hex 32
    ```
 
-   Answer *No* to migrating an account, and accept the values already filled in.
-   Choose a password and **save the signing key** in a password manager:
-   Cloudflare never shows it again. Skip the email. Say *Yes* to pushing the
-   secrets and to deploying.
-3. Check it:
-
-   ```sh
-   curl https://jan.hrmnn.net/xrpc/_health               # {"status":"ok",...}
-   curl https://jan.hrmnn.net/.well-known/atproto-did    # did:web:jan.hrmnn.net
-   ```
-
-4. Create the profile and announce the server to Bluesky:
-
-   ```sh
-   npx pds activate         # already active; offers to create the profile
-   npx pds emit-identity
-   ```
-
-5. Commit the change to `wrangler.jsonc` (the domain route and the *public* key).
-   The secrets are in `pds/.dev.vars`, which git ignores.
+   **Save it in a password manager.** It's the account's identity, and neither
+   GitHub nor Cloudflare ever shows it again.
+4. On GitHub, under Settings → Secrets and variables → Actions, add two
+   repository secrets:
+   - `PDS_SIGNING_KEY`: the key from step 3
+   - `PDS_PASSWORD`: a new password for the account, saved as well
+5. Actions → **Deploy PDS** → Run workflow. It creates the image bucket and the
+   remaining secrets, deploys, waits until the server responds, and announces it
+   to Bluesky.
 6. On [bsky.app](https://bsky.app), sign in with the hosting provider set to
-   *Custom*, `https://jan.hrmnn.net`. Upload the avatar
+   *Custom*, `https://jan.hrmnn.net`. Set the name, bio and avatar
    (`assets/profile-pic-web.png`).
-
-Don't run `pds init` again afterwards: it adds the domain route a second time. To
-change the password, use `npx pds secret password`.
+7. Delete both `PDS_` secrets from GitHub. Cloudflare has the key and a hash of
+   the password, and later runs don't need them.
 
 `jan.hrmnn.net` gets a DNS record of its own, so Fastmail's wildcard no longer
 covers it: mail to `<anything>@jan.hrmnn.net` stops arriving.
+
+## Changing the password
+
+Add `PDS_PASSWORD` on GitHub again, run the workflow, delete it. The signing key
+can't be changed this way: the workflow never replaces an existing one.
 
 ## Upgrading Cirrus
 
 It's beta software, so the version is pinned. Read the
 [changelog](https://github.com/ascorbic/cirrus/blob/main/packages/pds/CHANGELOG.md),
-then:
-
-```sh
-npm install --save-exact @getcirrus/pds@latest
-npm run check && npm run deploy
-```
+run `npm install --save-exact @getcirrus/pds@latest` here, merge, and run the
+workflow.
 
 ## Backup
 
