@@ -1,0 +1,20 @@
+{
+  "name": "hrmnn-net-pds",
+  "private": true,
+  "description": "Cloudflare Worker for jan.hrmnn.net: the Bluesky account's own server (Cirrus)",
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "check": "tsc --noEmit && wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "@getcirrus/pds": "0.20.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.176.1"
+  }
+}
