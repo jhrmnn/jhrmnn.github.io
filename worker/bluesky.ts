@@ -29,18 +29,37 @@ export interface BlueskyReport {
 }
 
 const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
-const graphemes = (text: string) => Array.from(segmenter.segment(text), (s) => s.segment);
+// The first `n` characters as a reader counts them, without going through the
+// rest: CPU time is limited (10 ms per run on Workers Free).
+function first(text: string, n: number): string {
+  let end = 0;
+  for (const { index, segment } of segmenter.segment(text)) {
+    if (n-- === 0) break;
+    end = index + segment.length;
+  }
+  return text.slice(0, end);
+}
 
-// The start of a text that's too long, cut between words.
+// Where a sentence ends: before a new line, or a space and a capital letter (so
+// not after "e.g.").
+const SENTENCE_END = /[.!?…][”’")\]]*(?=\s*\n|\s+[“‘"(\[]*\p{Lu})/gu;
+const MORE = ' […]';
+const MIN_EXCERPT = 100;
+
+// The start of a text that's too long: as many whole sentences as fit, or if
+// that leaves next to nothing, as many words.
 export function excerpt(text: string): string {
-  const start = graphemes(text).slice(0, MAX_GRAPHEMES - 1).join('');
-  return start.replace(/\s+\S*$/, '').replace(/[\s,;:–—-]+$/, '') + '…';
+  const { length } = first(text, MAX_GRAPHEMES - MORE.length);
+  const ends = [...text.matchAll(SENTENCE_END)].map((m) => m.index + m[0].length).filter((end) => end <= length);
+  const end = ends.at(-1) ?? 0;
+  if (end >= MIN_EXCERPT) return text.slice(0, end) + MORE;
+  return first(text, MAX_GRAPHEMES - 1).replace(/\s+\S*$/, '').replace(/[\s,;:–—-]+$/, '') + '…';
 }
 
 // The Bluesky post for a note's record (posts.py).
 export function blueskyPost(record: Json): Json {
   const full = record.title ? `${record.title}\n\n${record.content_text}` : record.content_text;
-  const fits = graphemes(full).length <= MAX_GRAPHEMES;
+  const fits = first(full, MAX_GRAPHEMES) === full;
   // Plain text loses links and images, so those notes link to the page too.
   const complete = fits && !/<(a|img)\s/.test(record.content_html);
   return {

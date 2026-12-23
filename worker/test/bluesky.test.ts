@@ -50,6 +50,22 @@ describe('the post for a note', () => {
     expect(embed.external).toEqual({ uri: 'https://hrmnn.net/notes/2026-12-20-x/', title: 'Read the full note', description: '' });
   });
 
+  it('ends an excerpt after a whole sentence when there is a long enough one', () => {
+    const a = `${'word '.repeat(30)}end.`; // 154 characters
+    expect(of(`<p>${a} Next ${'word '.repeat(60)}`).text).toBe(`${a} […]`);
+    expect(of(`<p>${a}\n\nnext ${'word '.repeat(60)}`).text).toBe(`${a} […]`);
+    expect(of(`<p>${'word '.repeat(30)}“end.” Next ${'word '.repeat(60)}`).text).toMatch(/“end\.” \[…\]$/);
+    // Not after an abbreviation, nor when hardly anything would be left.
+    expect(of(`<p>${'word '.repeat(30)}e.g. this ${'word '.repeat(60)}`).text).toMatch(/word…$/);
+    expect(of(`<p>Short. Then ${'word '.repeat(80)}`).text).toMatch(/word…$/);
+  });
+
+  it('fits the mark into the limit', () => {
+    const fits = `${'x'.repeat(295)}.`;
+    expect(count(of(`<p>${fits} Next one`).text)).toBe(300);
+    expect(of(`<p>x${fits} Next one`).text).not.toContain('[…]');
+  });
+
   it('still cuts a text without spaces', () => {
     const { text } = of('x'.repeat(400));
     expect(count(text)).toBe(300);

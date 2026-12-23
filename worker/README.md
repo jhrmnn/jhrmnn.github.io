@@ -101,9 +101,9 @@ another Worker (`pds/`). In the same run as the Fediverse sync, after it, the
 Worker lists the account's posts and evens out the difference:
 
 - A note without a post is posted, dated like the note on the website. Up to 300
-  characters it's posted in full. A longer one becomes an excerpt with a card
-  linking to the page, and so does a short note with links or images, since the
-  post is plain text.
+  characters it's posted in full. A longer one becomes an excerpt, cut
+  after a whole sentence if possible, with a card linking to the page. A short
+  note with links or images gets the card too, since the post is plain text.
 - A post whose note was removed is deleted.
 - Posts written in the app are left alone. The mirrored ones are recognised by an
   extra field in the post, `hrmnnNoteUrl`.
