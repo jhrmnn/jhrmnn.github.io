@@ -339,8 +339,8 @@ tr.heading:not(:first-child) td {
     color: #666;
 }
 
-.follow > :first-child {
-    margin-top: 0;
+.follow p {
+    margin: 0;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -359,6 +359,11 @@ tr.heading:not(:first-child) td {
 .follow button {
     font: inherit;
     color-scheme: light dark;
+    /* Low enough to sit in the text without pushing its lines apart. */
+    line-height: 1.2;
+    padding: 0 0.3em;
+    border: 1px solid #999;
+    border-radius: 3px;
 }
 
 .follow input {

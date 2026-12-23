@@ -14,14 +14,12 @@
   <div class="h-feed">
     <h1 class="p-name">Notes</h1>
     <aside class="follow">
-      <p>Follow <code>{{ fediverse.handle }}</code> from Mastodon or any other Fediverse server by searching for it there.
-      {# Remote follow, the way Mastodon does it: ask the visitor's server for its
-         "subscribe" page and open that for our actor. Needs JavaScript, so it's
+      {# The box is remote follow, the way Mastodon does it: ask the visitor's
+         server for its "subscribe" page and open that for our actor. Left empty,
+         it goes to the server in the placeholder. Needs JavaScript, so it's
          hidden without it. #}
-      <form id="follow" data-actor="{{ fediverse.actor }}" hidden>
-        <label for="follow-server">Or open it on your server:</label>
-        <input id="follow-server" name="server" required placeholder="mastodon.social" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url">
-        <button>Follow</button>
+      <form id="follow" data-actor="{{ fediverse.actor }}">
+        <p>Follow <code>{{ fediverse.handle }}</code> from Mastodon or any other Fediverse server by searching for it there<span id="follow-box" hidden>, or open it on your server: <input name="server" aria-label="Your server" placeholder="mastodon.social" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url"> <button>Follow</button></span>
       </form>
     </aside>
     <a class="p-author h-card u-author" href="/" hidden>Jan Hermann</a>
@@ -44,7 +42,7 @@
 <script type="module">
   const form = document.getElementById('follow');
   const input = form.elements.server;
-  form.hidden = false;
+  document.getElementById('follow-box').hidden = false;
   input.addEventListener('input', () => input.setCustomValidity(''));
 
   // The server in what was typed: "example.org", "@me@example.org" or a URL.
@@ -73,7 +71,7 @@
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const server = parseServer(input.value);
+    const server = parseServer(input.value.trim() || input.placeholder);
     if (!server) {
       input.setCustomValidity('Enter a server, e.g. mastodon.social');
       input.reportValidity();
