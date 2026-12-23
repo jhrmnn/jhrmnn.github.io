@@ -1,3 +1,6 @@
+---
+fediverse_version: 2
+---
 # The Two Translations
 
 An artist begins with an Idea, a schematic approximation of a perfect and fully determined Form. The Idea is then rendered as an Instance, the work itself, which is also an approximation of the Form—now fully determined, but imperfect and distorted, an approximation of an approximation.

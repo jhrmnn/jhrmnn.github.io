@@ -49,10 +49,10 @@ export interface Post {
 export function post(
   slug: string,
   contentHtml: string,
-  extra: { title?: string; updated?: string; published?: string } = {},
+  extra: { title?: string; updated?: string; published?: string; version?: number } = {},
 ): Post {
   const url = `https://hrmnn.net/notes/${slug}/`;
-  const noteId = `https://ap.hrmnn.net/janh/notes/${slug}`;
+  const noteId = `https://ap.hrmnn.net/janh/notes/${slug}${extra.version ? `-v${extra.version}` : ''}`;
   const published = extra.published ?? '2026-12-01T10:00:00+01:00';
   const record: Json = {
     id: url,
@@ -130,6 +130,7 @@ export class World {
       GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
       BLUESKY_DID: DID,
       BLUESKY_PDS: PDS,
+      CREATE_GAP_MS: '0',
     };
     this.site.set(ACTOR_PATH, selfActor(self.publicPem));
     this.setPosts([]);

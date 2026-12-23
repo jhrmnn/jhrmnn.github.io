@@ -125,9 +125,15 @@ def extract_leading_title(body):
     return title, '\n'.join(lines[i + 1:])
 
 
+# `pinned` is what `fediverse_pinned` was called at first, so it's in the history.
+FEDIVERSE_META = {'fediverse_pinned', 'fediverse_version', 'pinned'}
+
+
 def split_front_matter(text):
     """A post file's metadata and body. The optional YAML front matter takes
-    `title`, and `pinned: true` to pin the post to the Fediverse profile."""
+    `title`, and for the Fediverse (activitypub.py) `fediverse_pinned: true` to pin
+    the post to the profile and `fediverse_version: 2` (3, ...) to delete it there
+    and send it anew."""
     if not text.startswith('---\n'):
         return {}, text
     _, front_matter, body = text.split('---\n', 2)
@@ -159,10 +165,10 @@ def git_dates(path):
     ISO-8601 strings, or (None, None) if the file isn't tracked yet (e.g. a
     brand-new post in local dev, or git history unavailable). The last date
     drives dt-updated, which surfaces the visible "updated …" badge on an edited
-    post. (Un)pinning a post isn't an edit. Needs full history at render time (CI
-    checks out with fetch-depth: 0) and git present in the render image — without
-    git, checkout falls back to a REST tarball with no .git and every post would
-    silently lose its timestamps."""
+    post. Changing only its Fediverse metadata isn't an edit. Needs full history at
+    render time (CI checks out with fetch-depth: 0) and git present in the render
+    image — without git, checkout falls back to a REST tarball with no .git and
+    every post would silently lose its timestamps."""
     log = git('log', '--format=%H %aI', '--', str(path))
     if not log:
         return None, None  # tracked repo but file not committed yet (local dev)
@@ -173,7 +179,7 @@ def git_dates(path):
         if text is None:
             return None
         meta, body = split_front_matter(text)
-        return {k: v for k, v in meta.items() if k != 'pinned'}, body.strip()
+        return {k: v for k, v in meta.items() if k not in FEDIVERSE_META}, body.strip()
 
     contents = [content(commit) for commit, _ in commits] if len(commits) > 1 else []
     edited = next((date for (_, date), new, old in zip(commits, contents, contents[1:]) if new != old), None)
@@ -214,6 +220,9 @@ def parse_post(path):
     # short, status-style post). An explicit `title:` in front matter wins;
     # otherwise a leading level-1 heading in the body is promoted to the title
     # (and dropped from the body).
+    version = meta.get('fediverse_version', 1)
+    if type(version) is not int or version < 1:
+        sys.exit(f'error: fediverse_version must be a whole number from 1: {path.name}')
     title = meta.get('title')
     if title is None:
         title, body = extract_leading_title(body)
@@ -223,8 +232,8 @@ def parse_post(path):
         md_blocks_to_html(body),
         published,
         updated,
-        activitypub.note_id(path.stem),
-        meta.get('pinned', False),
+        activitypub.note_id(path.stem, version),
+        meta.get('fediverse_pinned', False),
     )
 
 

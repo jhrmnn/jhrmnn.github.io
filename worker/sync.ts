@@ -8,6 +8,13 @@
 //   a post or the profile that changed  -> Update
 //   a post that's no longer deployed    -> Delete
 //
+// Posts are known by their Note's id. One with a new
+// `fediverse_version` (posts.py) has a new id, so its old Note is deleted and the new one created.
+//
+// Mastodon sorts a profile by when posts arrived, so they go out oldest first,
+// with pauses (delivery.ts). The profile goes last: servers then fetch the
+// pinned posts, which would put those ahead of the others.
+//
 // A new follower's server was sent nothing, so it gets everything. It may still
 // have copies from before (someone looked a post up), and ignores a Create of a
 // Note it has. So it also gets an Update of every edited post, and a Delete of
@@ -39,8 +46,7 @@ interface Missing {
   inbox: string;
   since: number; // when the server's first follower came
   known: number; // whether the inbox was sent anything before
-  id: string;
-  ref: string; // the ActivityPub object's id
+  id: string; // the ActivityPub object's
   version: string;
   had: string | null; // the version it was sent last
 }
@@ -60,22 +66,24 @@ export async function sync(env: Env): Promise<SyncReport> {
   // What's on the site: every post record, and the profile. The pinned posts
   // count as part of it, since servers read them again when it's updated.
   const pinned = actor.featured ? await readAsset(env, new URL(actor.featured).pathname) : null;
-  const site = [{ id: self.actor, ref: self.actor, hash: await hashOf([actor, pinned]) }];
+  const site = [{ id: self.actor, hash: await hashOf([actor, pinned]) }];
+  const order = new Map<string, number>([[self.actor, Infinity]]);
   for (const record of feed.items) {
     const note = record?._activitypub?.note;
-    if (typeof record?.id !== 'string' || typeof note !== 'string') continue;
-    site.push({ id: record.id, ref: note, hash: await hashOf(record) });
+    if (typeof note !== 'string') continue;
+    site.push({ id: note, hash: await hashOf(record) });
+    order.set(note, Date.parse(record.date_published));
   }
 
   const now = Date.now();
   const deployed = JSON.stringify(site);
   const results = await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO published (channel, id, ref, hash, deleted, changed_at)
-       SELECT ?1, value->>'id', value->>'ref', value->>'hash', 0, ?2 FROM json_each(?3) WHERE true
+      `INSERT INTO published (channel, id, hash, deleted, changed_at)
+       SELECT ?1, value->>'id', value->>'hash', 0, ?2 FROM json_each(?3) WHERE true
        ON CONFLICT (channel, id) DO UPDATE
-       SET ref = excluded.ref, hash = excluded.hash, deleted = 0, changed_at = excluded.changed_at
-       WHERE hash <> excluded.hash OR ref <> excluded.ref OR deleted`,
+       SET hash = excluded.hash, deleted = 0, changed_at = excluded.changed_at
+       WHERE hash <> excluded.hash OR deleted`,
     ).bind(CHANNEL, now, deployed),
     env.DB.prepare(
       `UPDATE published SET deleted = 1, changed_at = ?2
@@ -85,15 +93,16 @@ export async function sync(env: Env): Promise<SyncReport> {
     env.DB.prepare('DELETE FROM sent WHERE inbox NOT IN (SELECT inbox FROM followers)'),
     env.DB.prepare(
       `SELECT f.inbox, f.since, EXISTS (SELECT 1 FROM sent WHERE inbox = f.inbox) AS known,
-              p.id, p.ref, p.version, s.version AS had
+              p.id, p.version, s.version AS had
        FROM (SELECT inbox, min(since) AS since FROM followers GROUP BY inbox) f
-       CROSS JOIN (SELECT id, ref, iif(deleted, ?2, hash) AS version FROM published WHERE channel = ?1) p
+       CROSS JOIN (SELECT id, iif(deleted, ?2, hash) AS version FROM published WHERE channel = ?1) p
        LEFT JOIN sent s ON s.inbox = f.inbox AND s.id = p.id
        WHERE s.version IS NOT p.version`,
     ).bind(CHANNEL, DELETED),
     env.DB.prepare(`SELECT inbox FROM deliveries WHERE activity LIKE '%#accepts/%'`),
   ]);
-  const missing = results[3].results as Missing[];
+  const rank = (m: Missing) => order.get(m.id) ?? 0; // removed ones first
+  const missing = (results[3].results as Missing[]).sort((a, b) => (rank(a) < rank(b) ? -1 : 1));
   const accepting = new Set((results[4].results as { inbox: string }[]).map((r) => new URL(r.inbox).host));
 
   const activities = new Map<string, Json>();
@@ -106,25 +115,25 @@ export async function sync(env: Env): Promise<SyncReport> {
   };
 
   const objects = new Map<string, Json | null>([[self.actor, actor]]);
-  for (const { inbox, since, known, id, ref, version, had } of missing) {
+  for (const { inbox, since, known, id, version, had } of missing) {
     // Not before the follow is through; the next sync tries again.
     if (!known && (since > now - SETTLE_MS || accepting.has(new URL(inbox).host))) continue;
 
     if (version === DELETED) {
-      send(inbox, `${ref}#delete`, 'Delete', { id: ref, type: 'Tombstone' });
+      send(inbox, `${id}#delete`, 'Delete', { id, type: 'Tombstone' });
     } else {
-      if (!objects.has(ref)) {
-        objects.set(ref, await readAsset(env, new URL(ref).pathname));
-        if (!objects.get(ref)) console.log(`sync: ${ref} not deployed; skipping`);
+      if (!objects.has(id)) {
+        objects.set(id, await readAsset(env, new URL(id).pathname));
+        if (!objects.get(id)) console.log(`sync: ${id} not deployed; skipping`);
       }
-      const obj = objects.get(ref);
+      const obj = objects.get(id);
       if (!obj) continue; // not recorded, so the next sync tries again
       const isNew = id !== self.actor && (had === null || had === DELETED);
-      if (isNew) send(inbox, `${ref}#create`, 'Create', obj, { published: obj.published });
+      if (isNew) send(inbox, `${id}#create`, 'Create', obj, { published: obj.published });
       if (!isNew || obj.updated) {
         // The id names this version, so an edit gets a fresh activity while
         // retries of the same edit reuse one.
-        send(inbox, `${ref}#update-${version}`, 'Update', obj, obj.updated ? { published: obj.updated } : {});
+        send(inbox, `${id}#update-${version}`, 'Update', obj, obj.updated ? { published: obj.updated } : {});
       }
     }
     sent.push({ inbox, id, version });
