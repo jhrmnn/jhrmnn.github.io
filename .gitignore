@@ -12,3 +12,6 @@ __pycache__/
 node_modules/
 /.wrangler/
 /worker/.wrangler/
+# The Bluesky account's server: its signing key and other secrets.
+/pds/.dev.vars
+/pds/.wrangler/

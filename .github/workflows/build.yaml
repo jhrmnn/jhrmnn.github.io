@@ -254,6 +254,22 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+  pds-check:
+    # Typecheck and bundle the Bluesky account's server (pds/). Nothing waits for
+    # it: pds.yaml deploys it, started by hand, so it can't hold up the site.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pds
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pds/package-lock.json
+      - run: npm ci
+      - run: npm run check
   deploy:
     # Production, two Cloudflare Workers (worker/README.md): ap.hrmnn.net,
     # the ActivityPub documents plus inbox and delivery, after applying any new
