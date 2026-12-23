@@ -22,6 +22,8 @@ derived from the protocol-neutral post records (post.json, see posts.py). Each
 post page links its Note with <link rel="alternate">, so pasting the page URL
 into a Mastodon search finds the post.
 """
+import hashlib
+import html
 import json
 import shutil
 import sys
@@ -49,9 +51,6 @@ AP_CONTENT_TYPE = 'application/activity+json'
 # The public half of the signing key. Committed (it's public); the private half
 # is a Cloudflare secret and never touches the repo. See worker/README.md.
 PUBLIC_KEY_PATH = Path('ap_public.pem')
-# The profile as Fediverse servers show it.
-DISPLAY_NAME = 'Jan Hermann'
-AVATAR_URL = f'{BASE_URL}/profile-pic-web.png'
 # The actor's `url`, its human page. Mastodon drops a `url` on another host
 # than the actor's (it would then use the actor's id, which shows JSON), so
 # it's ap.'s root, which redirects to the notes page. Mastodon also verifies the
@@ -133,8 +132,7 @@ def outbox(notes):
 
 
 def featured(records):
-    """The posts pinned to the profile (`fediverse_pinned: true` in their front
-    matter).
+    """The posts pinned to the profile (`pinned: true` in their front matter).
     Mastodon fetches these when it first loads the profile, so they show up even
     on servers where nobody follows the account."""
     items = [r['_activitypub']['note'] for r in records if r['_activitypub'].get('pinned')]
@@ -156,26 +154,41 @@ def link(url, rel='nofollow noopener noreferrer'):
     return f'<a href="{url}" rel="{rel}" target="_blank"><span class="invisible">{scheme}://</span>{rest}</a>'
 
 
-SUMMARY = (
-    '<p>Personal notes and thoughts 🚲☕️♟️ Work: '
-    '<a href="https://mastodon.social/@jhrmnn" rel="nofollow noopener noreferrer" target="_blank">'
-    '@jhrmnn@mastodon.social</a></p>'
-)
-# Verified by the receiving server: it fetches the link and looks for a rel="me"
-# link back to the profile's `url` (PROFILE_URL).
-FIELDS = [('Website', link(f'{BASE_URL}/notes/', rel='me nofollow noopener noreferrer'))]
+def bio(profile):
+    """The bio as HTML, with the work handle linked."""
+    handle = profile.work_handles['fediverse']
+    user, server = handle.removeprefix('@').split('@')
+    mention = f'<a href="https://{server}/@{user}" rel="nofollow noopener noreferrer" target="_blank">{handle}</a>'
+    return f'<p>{html.escape(profile.bio, quote=False).replace("WORKHANDLE", mention)}</p>'
 
 
-def actor(public_key_pem, published=None):
-    """The actor. `published` (the first post's date) is what Mastodon shows as
+def fields(profile):
+    """The table on the profile. A link is verified by the receiving server: it
+    fetches the page and looks for a rel="me" link back to the profile's `url`
+    (PROFILE_URL)."""
+    rows = [('Website', link(url, rel='me nofollow noopener noreferrer')) for url in profile.links]
+    if profile.pronouns:
+        rows.append(('Pronouns', html.escape(profile.pronouns, quote=False)))
+    return rows
+
+
+def picture_url(profile):
+    """Servers keep their copy of the picture until its URL changes, so the URL
+    changes with the contents."""
+    version = hashlib.sha256(profile.picture_data).hexdigest()[:8]
+    return f'{ACCOUNT_URL}/{profile.picture.name}?v={version}'
+
+
+def actor(profile, public_key_pem, published=None):
+    """The actor. `profile` is a personal.Profile. `published` (the first post's date) is what Mastodon shows as
     "Joined"."""
     obj = {
         '@context': [AS_CONTEXT, SECURITY_CONTEXT, FEATURED_CONTEXT],
         'id': ACTOR_URL,
         'type': 'Person',
         'preferredUsername': USERNAME,
-        'name': DISPLAY_NAME,
-        'summary': SUMMARY,
+        'name': profile.name,
+        'summary': bio(profile),
         'url': PROFILE_URL,
         'inbox': INBOX_URL,
         'outbox': OUTBOX_URL,
@@ -185,10 +198,10 @@ def actor(public_key_pem, published=None):
         'discoverable': True,
         'icon': {
             'type': 'Image',
-            'mediaType': 'image/png',
-            'url': AVATAR_URL,
+            'mediaType': profile.picture_type,
+            'url': picture_url(profile),
         },
-        'attachment': [{'type': 'PropertyValue', 'name': n, 'value': v} for n, v in FIELDS],
+        'attachment': [{'type': 'PropertyValue', 'name': n, 'value': v} for n, v in fields(profile)],
     }
     if published:
         obj['published'] = published
@@ -222,11 +235,12 @@ def site_path(url):
     return urlsplit(url).path.lstrip('/')
 
 
-def write_all(records, site_dir, ap_dir, feed_path):
-    """Write the ActivityPub documents for the post `records` (newest first):
+def write_all(records, profile, site_dir, ap_dir, feed_path):
+    """Write the ActivityPub documents for the post `records` (newest first) and
+    the `profile` (personal.Profile):
     everything into `ap_dir`, WebFinger also into `site_dir`. `feed_path`
     (notes/feed.json, the records) is copied to ap., where the Worker's sync
-    reads it."""
+    reads it, together with profile.json for Bluesky."""
     notes = [note(r) for r in records]
     for obj in notes:
         write_json(obj, ap_dir / site_path(obj['id']))
@@ -239,9 +253,12 @@ def write_all(records, site_dir, ap_dir, feed_path):
         print(f'warning: {PUBLIC_KEY_PATH} missing; actor has no publicKey', file=sys.stderr)
     first = min(records, key=lambda r: datetime.fromisoformat(r['date_published']), default=None)
     published = first['date_published'] if first else None
-    write_json(actor(pem, published), ap_dir / site_path(ACTOR_URL))
+    write_json(actor(profile, pem, published), ap_dir / site_path(ACTOR_URL))
     for d in (site_dir, ap_dir):
         write_json(webfinger(), d / '.well-known' / 'webfinger')
     shutil.copyfile(feed_path, ap_dir / 'feed.json')
+    picture_path = f'/{USERNAME}/{profile.picture.name}'
+    (ap_dir / picture_path.lstrip('/')).write_bytes(profile.picture_data)
+    write_json(profile.bluesky(picture_path, records), ap_dir / 'profile.json')
     (ap_dir / '_headers').write_text(AP_HEADERS)
     (ap_dir / '_redirects').write_text(AP_REDIRECTS)

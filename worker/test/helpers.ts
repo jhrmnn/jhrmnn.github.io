@@ -93,6 +93,11 @@ export function selfActor(publicPem: string, extra: Json = {}): Json {
   };
 }
 
+// Stands in for a content id: the same contents, the same id.
+export function cidOf(value: unknown): string {
+  return `cid-${JSON.stringify(value)}`;
+}
+
 export interface Sent {
   url: string;
   headers: Headers;
@@ -108,9 +113,19 @@ export class World {
   remote = new Map<string, { status: number; body?: Json }>();
   inboxStatus = (_url: string): number => 202;
   sent: Sent[] = [];
-  // The Bluesky account's server: its posts by key, the write methods called,
-  // text it refuses, and whether it's down.
-  bluesky = { posts: new Map<string, Json>(), calls: [] as string[], refuse: '', down: false };
+  // The Bluesky account's server: its records by collection and key, the write
+  // methods called, text it refuses, and whether it's down. `reactions` is what
+  // Bluesky itself counts, by the post's key; `hidden` posts it doesn't have.
+  bluesky = {
+    posts: new Map<string, Json>(),
+    links: new Map<string, Json>(),
+    profile: new Map<string, Json>(),
+    calls: [] as string[],
+    refuse: '',
+    down: false,
+    reactions: new Map<string, Json>(),
+    hidden: new Set<string>(),
+  };
   env: Env;
 
   constructor(
@@ -133,7 +148,9 @@ export class World {
       CREATE_GAP_MS: '0',
     };
     this.site.set(ACTOR_PATH, selfActor(self.publicPem));
+    this.site.set('/janh/pic.png', { picture: 1 });
     this.setPosts([]);
+    this.setProfile();
     this.remote.set(ALICE, {
       status: 200,
       body: {
@@ -158,36 +175,89 @@ export class World {
     for (const p of posts) this.site.set(new URL(p.note.id).pathname, p.note);
   }
 
+  // The profile of a deploy (personal.py).
+  setProfile(extra: Json = {}): void {
+    this.site.set('/profile.json', {
+      name: 'Jan Hermann',
+      pronouns: 'he/him',
+      bio: 'Notes. Work: @hrmnn.net',
+      links: ['https://hrmnn.net/notes/'],
+      picture: { path: '/janh/pic.png', cid: cidOf(this.site.get('/janh/pic.png')), type: 'image/png', size: 2 },
+      pinned: null,
+      ...extra,
+    });
+  }
+
+  records(collection: string | null): Map<string, Json> {
+    const { posts, links, profile } = this.bluesky;
+    const all: Record<string, Map<string, Json>> = {
+      'app.bsky.feed.post': posts,
+      'app.bsky.actor.link': links,
+      'app.bsky.actor.profile': profile,
+    };
+    return all[collection ?? ''];
+  }
+
   // com.atproto.repo.listRecords, two to a page.
-  listPosts(url: URL): Response {
+  listRecords(url: URL): Response {
     if (this.bluesky.down) return new Response(null, { status: 503 });
     if (url.searchParams.get('repo') !== DID) return new Response(null, { status: 404 });
-    const keys = [...this.bluesky.posts.keys()].sort().reverse();
+    const collection = url.searchParams.get('collection');
+    const records = this.records(collection);
+    const keys = [...records.keys()].sort().reverse();
     const page = keys.filter((k) => k < (url.searchParams.get('cursor') ?? '~')).slice(0, 2);
     return Response.json({
-      records: page.map((k) => ({ uri: `at://${DID}/app.bsky.feed.post/${k}`, value: this.bluesky.posts.get(k) })),
+      records: page.map((k) => ({ uri: `at://${DID}/${collection}/${k}`, cid: cidOf(records.get(k)), value: records.get(k) })),
       ...(page.length === 2 ? { cursor: page[1] } : {}),
     });
   }
 
-  pds(req: Request, body: Json): Response {
+  // Bluesky's own API: what it shows of the account.
+  appview(url: URL): Response {
+    if (this.bluesky.down) return new Response(null, { status: 503 });
+    if (url.pathname.endsWith('getPosts')) {
+      const found = url.searchParams.getAll('uris').flatMap((uri) => {
+        const key = uri.split('/').pop()!;
+        const value = this.bluesky.posts.get(key);
+        return value && !this.bluesky.hidden.has(key) ? [{ uri, cid: cidOf(value), likeCount: 0, ...this.bluesky.reactions.get(key) }] : [];
+      });
+      return Response.json({ posts: found });
+    }
+    const profile = this.bluesky.profile.get('self') ?? {};
+    return Response.json({
+      displayName: profile.displayName,
+      description: profile.description,
+      pronouns: profile.pronouns,
+      avatar: `https://cdn.bsky.app/img/avatar/plain/${DID}/${profile.avatar?.ref.$link}`,
+      links: profile.links?.map((l: Json) => ({ ...l, url: 'x' })),
+      pinnedPost: profile.pinnedPost,
+    });
+  }
+
+  async pds(req: Request): Promise<Response> {
     const method = new URL(req.url).pathname.replace('/xrpc/', '');
     this.bluesky.calls.push(method);
+    const body: Json = JSON.parse(new TextDecoder().decode(await req.arrayBuffer()));
     if (method === 'com.atproto.server.createSession') {
       return body.password === APP_PASSWORD
         ? Response.json({ did: DID, accessJwt: 'token' })
         : Response.json({ error: 'AuthenticationRequired' }, { status: 401 });
     }
     if (req.headers.get('authorization') !== 'Bearer token') return new Response(null, { status: 401 });
+    if (method === 'com.atproto.repo.uploadBlob') {
+      // Files are JSON here, like the rest of the fake site.
+      return Response.json({ blob: { $type: 'blob', ref: { $link: cidOf(body) }, mimeType: 'image/png', size: 2 } });
+    }
+    const records = this.records(body.collection);
     if (method === 'com.atproto.repo.deleteRecord') {
-      this.bluesky.posts.delete(body.rkey);
+      records.delete(body.rkey);
       return Response.json({});
     }
-    if (this.bluesky.refuse && body.record.text.includes(this.bluesky.refuse)) {
+    if (this.bluesky.refuse && body.record.text?.includes(this.bluesky.refuse)) {
       return Response.json({ error: 'InvalidRecord' }, { status: 400 });
     }
-    this.bluesky.posts.set(body.rkey, body.record);
-    return Response.json({ uri: `at://${body.repo}/${body.collection}/${body.rkey}`, cid: 'x' });
+    records.set(body.rkey, body.record);
+    return Response.json({ uri: `at://${body.repo}/${body.collection}/${body.rkey}`, cid: cidOf(body.record) });
   }
 
   install(): void {
@@ -195,12 +265,13 @@ export class World {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const req = new Request(input as RequestInfo, init as RequestInit);
       if (req.method === 'POST') {
+        if (req.url.startsWith(PDS)) return this.pds(req);
         const raw = await req.text();
-        if (req.url.startsWith(PDS)) return this.pds(req, JSON.parse(raw));
         this.sent.push({ url: req.url, headers: req.headers, raw, body: JSON.parse(raw) });
         return new Response(null, { status: this.inboxStatus(req.url) });
       }
-      if (req.url.startsWith(PDS)) return this.listPosts(new URL(req.url));
+      if (req.url.startsWith(PDS)) return this.listRecords(new URL(req.url));
+      if (req.url.startsWith('https://public.api.bsky.app/')) return this.appview(new URL(req.url));
       const doc = this.remote.get(req.url);
       if (!doc) return new Response('Not found', { status: 404 });
       return doc.body ? Response.json(doc.body, { status: doc.status }) : new Response(null, { status: doc.status });

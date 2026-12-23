@@ -48,9 +48,11 @@ host as their actor:
 | `ap.hrmnn.net/.well-known/webfinger` | the same file; Mastodon checks the actor's host too |
 | `ap.hrmnn.net/janh/actor` | the actor (profile, avatar, public key) |
 | `ap.hrmnn.net/janh/outbox` | every post as a `Create` |
-| `ap.hrmnn.net/janh/featured` | the pinned posts (`fediverse_pinned: true` in a post's front matter) |
+| `ap.hrmnn.net/janh/featured` | the pinned posts (`pinned: true` in a post's front matter) |
 | `ap.hrmnn.net/janh/notes/<post>` | each post as a `Note`; its `url` is the page on `hrmnn.net` |
+| `ap.hrmnn.net/janh/profile-pic-web.png` | the picture |
 | `ap.hrmnn.net/feed.json` | a copy of `hrmnn.net/notes/feed.json`, read by sync |
+| `ap.hrmnn.net/profile.json` | the profile for Bluesky, read by sync |
 
 The site's files go to `_site/`, the federation host's to `_ap/`. A
 `_headers` file in each sets the content types (ActivityPub's for the actor,
@@ -102,32 +104,54 @@ again sends nothing new.
 State lives in D1 (`worker/migrations/`): followers, what each was sent, the
 delivery queue, and recently seen activity ids.
 
+## Profile
+
+The name, bio, pronouns, picture and links of both accounts come from `personal`
+in `data/cv.yaml` (see `personal.py`), and the pins from `pinned: true` in a post's
+front matter. Bluesky has room for one pin, so it gets the newest. Edit them there,
+not in the Bluesky app: the next run overwrites what was changed in the app.
+
+The picture's URL on the Fediverse ends in a hash of its contents, since servers
+keep their copy until the URL changes.
+
 ## Bluesky
 
-The notes are mirrored to the Bluesky account `@jan.hrmnn.net`, whose server is
-another Worker (`pds/`). In the same run as the Fediverse sync, after it, the
-Worker lists the account's posts and evens out the difference:
+The notes and the profile are mirrored to the Bluesky account `@jan.hrmnn.net`,
+whose server is another Worker (`pds/`). In the same run as the Fediverse sync, the
+Worker compares the account with the site and evens out the difference:
 
 - A note without a post is posted, dated like the note on the website. Up to 300
   characters it's posted in full. A longer one becomes an excerpt, cut
   after a whole sentence if possible, with a card linking to the page. A short
   note with links or images gets the card too, since the post is plain text.
+- A post that no longer matches its note is deleted and posted again, because Bluesky
+  ignores edits later than five minutes after posting. That would cost its likes,
+  replies, reposts and quotes, so a post that has any is **left as it is**. To
+  replace it anyway, delete it on Bluesky, and the next run posts the note again.
+  Only what the post shows counts: an edit further down a long note, or another
+  date, changes nothing.
 - A post whose note was removed is deleted.
+- Whatever differs on the profile is corrected. Fields the site says nothing about
+  (e.g. a banner) are left alone.
 - Posts written in the app are left alone. The mirrored ones are recognised by an
   extra field in the post, `hrmnnNoteUrl`.
 
 Nothing else is stored, so a run fills in whatever is missing, and a failed one is
-made up for by the next (hourly, or after a deploy).
+made up for by the next (hourly, or after a deploy). This also means that a note
+can't be kept off Bluesky by deleting its post. A change to how excerpts are made
+(`bluesky.ts`) replaces every post it affects.
 
-Editing a note doesn't change its post. To carry an edit over, delete the post on
-Bluesky: the next run posts the note again as it is now, with the same date but
-without the likes and replies. This also means that a note can't be kept off
-Bluesky by deleting its post.
+After each deploy, the CI job `bluesky` (`check-bluesky.mjs`) waits up to 10 minutes
+for the account to match, both on its own server and as Bluesky shows it. It fails if
+it doesn't, or if a post was left as it is. The site is live by then either way. To
+check at any time: `make notes && node worker/check-bluesky.mjs` (needs the full git
+history).
 
 To turn it on, create an app password in the Bluesky app (Settings → Privacy and
 security → App passwords), signed in as `@jan.hrmnn.net`. Add it in the
 Cloudflare dashboard to `hrmnn-net-ap` as the secret `BLUESKY_APP_PASSWORD`. The
-next run then posts all notes. Revoking the app password turns it off.
+next run then posts all notes. Revoking the app password turns it off; the CI job
+then fails as soon as something changes.
 
 ## Setup (one-time, in this order)
 

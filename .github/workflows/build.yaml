@@ -309,6 +309,25 @@ jobs:
       # Notes first, so the pages that link to them never point at a missing one.
       - run: npx wrangler deploy -c worker/wrangler.toml
       - run: npx wrangler deploy
+  bluesky:
+    # Wait until the Bluesky account has the notes and the profile just deployed,
+    # which the federation Worker sees to once `deploy` succeeds, and fail if
+    # it doesn't get there. A job of its own, since the Worker waits for `deploy`:
+    # by now the site is live, so this is an alarm, not a gate.
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    needs: deploy
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ap
+          path: _ap
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node worker/check-bluesky.mjs 10
   preview:
     # Per-PR preview of the website: a Workers Preview of the hrmnn-net Worker
     # (`wrangler preview`), to check visuals. Runs on the same runtime as

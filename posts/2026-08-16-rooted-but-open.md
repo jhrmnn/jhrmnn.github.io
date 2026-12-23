@@ -1,6 +1,6 @@
 ---
 fediverse_version: 2
-fediverse_pinned: true
+pinned: true
 ---
 Rooted but open.
 
