@@ -7,7 +7,8 @@
 //   POST /hooks/github     deploy finished: announce changes   (github.ts)
 //
 // The cron trigger retries failed deliveries and re-runs the (idempotent) sync
-// in case a webhook was missed.
+// in case a webhook was missed. Both also bring Bluesky up to date
+// (bluesky.ts).
 
 import { deliverDue, prune } from './delivery';
 import { githubHook, runSync } from './github';

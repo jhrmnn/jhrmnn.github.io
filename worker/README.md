@@ -77,8 +77,8 @@ messages:
   channel (`activitypub`), each record's id, a hash of the version announced,
   and the Note's id. That's enough to spot a change and to name a deleted post's
   Note. No content is stored, since the deployed files hold the current version
-  and git holds the old ones. Another channel, e.g. Bluesky, would track the
-  same records under its own name.
+  and git holds the old ones.
+- **Mirroring to Bluesky** (`bluesky.ts`), see below.
 
 What triggers sending: the `deploy` job runs in the GitHub environment
 `production`, so when it succeeds GitHub sends a `deployment_status` event. The
@@ -93,6 +93,33 @@ again sends nothing new.
 
 State lives in D1 (`worker/migrations/`): followers, what was announced, the
 delivery queue, and recently seen activity ids.
+
+## Bluesky
+
+The notes are mirrored to the Bluesky account `@jan.hrmnn.net`, whose server is
+another Worker (`pds/`). In the same run as the Fediverse sync, after it, the
+Worker lists the account's posts and evens out the difference:
+
+- A note without a post is posted, dated like the note on the website. Up to 300
+  characters it's posted in full. A longer one becomes an excerpt with a card
+  linking to the page, and so does a short note with links or images, since the
+  post is plain text.
+- A post whose note was removed is deleted.
+- Posts written in the app are left alone. The mirrored ones are recognised by an
+  extra field in the post, `hrmnnNoteUrl`.
+
+Nothing else is stored, so a run fills in whatever is missing, and a failed one is
+made up for by the next (hourly, or after a deploy).
+
+Editing a note doesn't change its post. To carry an edit over, delete the post on
+Bluesky: the next run posts the note again as it is now, with the same date but
+without the likes and replies. This also means that a note can't be kept off
+Bluesky by deleting its post.
+
+To turn it on, create an app password in the Bluesky app (Settings → Privacy and
+security → App passwords), signed in as `@jan.hrmnn.net`. Add it in the
+Cloudflare dashboard to `hrmnn-net-ap` as the secret `BLUESKY_APP_PASSWORD`. The
+next run then posts all notes. Revoking the app password turns it off.
 
 ## Setup (one-time, in this order)
 

@@ -19,9 +19,8 @@
          it goes to the server in the placeholder. Needs JavaScript, so it's
          hidden without it. #}
       <form id="follow" data-actor="{{ fediverse.actor }}">
-        <p>Follow <code>{{ fediverse.handle }}</code> from Mastodon or any other Fediverse server by searching for it there<span id="follow-box" hidden>, or open it on your server: <input name="server" aria-label="Your server" placeholder="mastodon.social" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url"> <button>Follow</button></span>
+        <p>Follow <code>{{ fediverse.handle }}</code> on Mastodon or elsewhere on the Fediverse<span id="follow-box" hidden> <span>(your server: <input name="server" aria-label="Your server" placeholder="mastodon.social" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url"> <button>Follow</button>)</span></span>, <a href="https://bsky.app/profile/{{ bluesky }}"><code>@{{ bluesky }}</code></a> on Bluesky, or via <a href="/notes/feed.xml">RSS</a>.
       </form>
-      <p>Or subscribe via <a href="/notes/feed.xml">RSS</a>.
     </aside>
     <a class="p-author h-card u-author" href="/" hidden>Jan Hermann</a>
     {% for post in posts %}

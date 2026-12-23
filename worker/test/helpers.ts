@@ -12,6 +12,9 @@ export const ALICE = 'https://remote.example/users/alice';
 export const ALICE_KEY = `${ALICE}#main-key`;
 export const ALICE_INBOX = `${ALICE}/inbox`;
 export const REMOTE_SHARED_INBOX = 'https://remote.example/inbox';
+export const DID = 'did:web:jan.hrmnn.net';
+export const PDS = 'https://jan.hrmnn.net';
+export const APP_PASSWORD = 'abcd-efgh-ijkl-mnop';
 export const WEBHOOK_SECRET = 'test-webhook-secret';
 
 const RSA = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const;
@@ -43,10 +46,14 @@ export interface Post {
 }
 
 // A post as the build writes it: its neutral record and the Note derived from it.
-export function post(slug: string, contentHtml: string, extra: { title?: string; updated?: string } = {}): Post {
+export function post(
+  slug: string,
+  contentHtml: string,
+  extra: { title?: string; updated?: string; published?: string } = {},
+): Post {
   const url = `https://hrmnn.net/notes/${slug}/`;
   const noteId = `https://ap.hrmnn.net/janh/notes/${slug}`;
-  const published = '2026-12-01T10:00:00+01:00';
+  const published = extra.published ?? '2026-12-01T10:00:00+01:00';
   const record: Json = {
     id: url,
     url,
@@ -101,6 +108,9 @@ export class World {
   remote = new Map<string, { status: number; body?: Json }>();
   inboxStatus = (_url: string): number => 202;
   sent: Sent[] = [];
+  // The Bluesky account's server: its posts by key, the write methods called,
+  // text it refuses, and whether it's down.
+  bluesky = { posts: new Map<string, Json>(), calls: [] as string[], refuse: '', down: false };
   env: Env;
 
   constructor(
@@ -118,6 +128,8 @@ export class World {
       DB: testEnv.DB,
       AP_PRIVATE_KEY: self.privatePem,
       GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
+      BLUESKY_DID: DID,
+      BLUESKY_PDS: PDS,
     };
     this.site.set(ACTOR_PATH, selfActor(self.publicPem));
     this.setPosts([]);
@@ -145,15 +157,49 @@ export class World {
     for (const p of posts) this.site.set(new URL(p.note.id).pathname, p.note);
   }
 
+  // com.atproto.repo.listRecords, two to a page.
+  listPosts(url: URL): Response {
+    if (this.bluesky.down) return new Response(null, { status: 503 });
+    if (url.searchParams.get('repo') !== DID) return new Response(null, { status: 404 });
+    const keys = [...this.bluesky.posts.keys()].sort().reverse();
+    const page = keys.filter((k) => k < (url.searchParams.get('cursor') ?? '~')).slice(0, 2);
+    return Response.json({
+      records: page.map((k) => ({ uri: `at://${DID}/app.bsky.feed.post/${k}`, value: this.bluesky.posts.get(k) })),
+      ...(page.length === 2 ? { cursor: page[1] } : {}),
+    });
+  }
+
+  pds(req: Request, body: Json): Response {
+    const method = new URL(req.url).pathname.replace('/xrpc/', '');
+    this.bluesky.calls.push(method);
+    if (method === 'com.atproto.server.createSession') {
+      return body.password === APP_PASSWORD
+        ? Response.json({ did: DID, accessJwt: 'token' })
+        : Response.json({ error: 'AuthenticationRequired' }, { status: 401 });
+    }
+    if (req.headers.get('authorization') !== 'Bearer token') return new Response(null, { status: 401 });
+    if (method === 'com.atproto.repo.deleteRecord') {
+      this.bluesky.posts.delete(body.rkey);
+      return Response.json({});
+    }
+    if (this.bluesky.refuse && body.record.text.includes(this.bluesky.refuse)) {
+      return Response.json({ error: 'InvalidRecord' }, { status: 400 });
+    }
+    this.bluesky.posts.set(body.rkey, body.record);
+    return Response.json({ uri: `at://${body.repo}/${body.collection}/${body.rkey}`, cid: 'x' });
+  }
+
   install(): void {
     clearKeyCache();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const req = new Request(input as RequestInfo, init as RequestInit);
       if (req.method === 'POST') {
         const raw = await req.text();
+        if (req.url.startsWith(PDS)) return this.pds(req, JSON.parse(raw));
         this.sent.push({ url: req.url, headers: req.headers, raw, body: JSON.parse(raw) });
         return new Response(null, { status: this.inboxStatus(req.url) });
       }
+      if (req.url.startsWith(PDS)) return this.listPosts(new URL(req.url));
       const doc = this.remote.get(req.url);
       if (!doc) return new Response('Not found', { status: 404 });
       return doc.body ? Response.json(doc.body, { status: doc.status }) : new Response(null, { status: doc.status });

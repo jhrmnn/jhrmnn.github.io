@@ -11,8 +11,8 @@
 // Sync takes no input and is idempotent, so it's safe to run on every deploy
 // webhook and again from the cron: running it twice queues nothing new.
 //
-// `published` is keyed by channel so another one (e.g. Bluesky) can track the
-// same records independently.
+// `published` is keyed by channel, though only this one uses it: Bluesky can be
+// asked what's there (bluesky.ts).
 
 import { queueForFollowers } from './delivery';
 import { sha256, toHex } from './keys';

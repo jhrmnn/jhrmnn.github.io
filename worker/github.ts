@@ -3,6 +3,7 @@
 // the new static files are live, so sync and send right away. The payload is
 // only a trigger: sync reads the deployed files, not the event.
 
+import { syncBluesky } from './bluesky';
 import { deliverDue } from './delivery';
 import { sync } from './sync';
 import { Env } from './types';
@@ -29,6 +30,12 @@ export async function runSync(env: Env): Promise<void> {
   console.log(`sync: ${JSON.stringify(report)}`);
   const sent = await deliverDue(env);
   console.log(`deliver: ${JSON.stringify(sent)}`);
+  // Last and on its own, so trouble there never holds up the Fediverse.
+  try {
+    console.log(`bluesky: ${JSON.stringify(await syncBluesky(env))}`);
+  } catch (e) {
+    console.log(`bluesky: ${(e as Error).message}`);
+  }
 }
 
 export async function githubHook(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
