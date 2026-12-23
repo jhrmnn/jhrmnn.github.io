@@ -370,6 +370,15 @@ tr.heading:not(:first-child) td {
     width: 9em;
 }
 
+.follow button {
+    margin-right: 0.1em;
+}
+
+/* Keep the label, box and button on one line where they fit. */
+#follow-box > span {
+    display: inline-block;
+}
+
 .h-feed article.h-entry {
     margin-bottom: 1.4em;
 }
