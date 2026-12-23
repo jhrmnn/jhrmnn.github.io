@@ -338,7 +338,11 @@ def main(argv):
     render_to(
         env,
         'templates/blog.html.in',
-        {'posts': posts, 'settings': settings},
+        {
+            'posts': posts,
+            'settings': settings,
+            'fediverse': {'handle': activitypub.HANDLE, 'actor': activitypub.ACTOR_URL},
+        },
         a.outdir / 'notes' / 'index.html',
     )
 

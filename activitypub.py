@@ -32,6 +32,7 @@ BASE_URL = 'https://hrmnn.net'
 DOMAIN = 'hrmnn.net'
 AP_URL = 'https://ap.hrmnn.net'
 USERNAME = 'janh'  # the handle is @janh@hrmnn.net
+HANDLE = f'@{USERNAME}@{DOMAIN}'
 ACCOUNT_URL = f'{AP_URL}/{USERNAME}'
 ACTOR_URL = f'{ACCOUNT_URL}/actor'
 KEY_ID = f'{ACTOR_URL}#main-key'
@@ -50,7 +51,7 @@ DISPLAY_NAME = 'Jan Hermann'
 AVATAR_URL = f'{BASE_URL}/profile-pic-web.png'
 # The actor's `url`, its human page. Mastodon drops a `url` on another host
 # than the actor's (it would then use the actor's id, which shows JSON), so
-# it's ap.'s root, which redirects to the website. Mastodon also verifies the
+# it's ap.'s root, which redirects to the notes page. Mastodon also verifies the
 # Website field against it: the website has a rel="me" link to exactly this
 # (templates/_head.html).
 PROFILE_URL = f'{AP_URL}/'
@@ -67,8 +68,11 @@ AP_HEADERS = WEBFINGER_HEADERS + ''.join(
     f'{path}\n  Content-Type: {AP_CONTENT_TYPE}\n  Access-Control-Allow-Origin: *\n'
     for path in [f'/{USERNAME}/actor', f'/{USERNAME}/outbox', f'/{USERNAME}/notes/*']
 )
-# Someone opening ap.hrmnn.net in a browser lands on the website.
-AP_REDIRECTS = f'/ {BASE_URL}/ 301\n'
+# Someone opening ap.hrmnn.net in a browser, e.g. from a mention of the account
+# in a bio, lands on the notes page, which says how to follow. That page must
+# link the actor (<link rel="alternate">, templates/_head.html): servers resolve
+# the profile URL through it.
+AP_REDIRECTS = f'/ {BASE_URL}/notes/ 302\n'
 
 
 def note_id(segment):

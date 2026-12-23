@@ -331,6 +331,26 @@ tr.heading:not(:first-child) td {
     margin-top: -0.4em;
 }
 
+.follow {
+    font-size: 0.9em;
+    margin-bottom: 1.8em;
+}
+
+/* One click selects the whole handle, ready to copy. */
+.follow code {
+    user-select: all;
+}
+
+.follow input,
+.follow button {
+    font: inherit;
+    color-scheme: light dark;
+}
+
+.follow input {
+    width: 9em;
+}
+
 .h-feed article.h-entry {
     margin-bottom: 1.4em;
 }

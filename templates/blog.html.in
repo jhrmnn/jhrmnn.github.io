@@ -13,6 +13,17 @@
 <main>
   <div class="h-feed">
     <h1 class="p-name">Notes</h1>
+    <div class="follow">
+      <p>Follow <code>{{ fediverse.handle }}</code> from Mastodon or any other Fediverse server by searching for it there.
+      {# Remote follow, the way Mastodon does it: ask the visitor's server for its
+         "subscribe" page and open that for our actor. Needs JavaScript, so it's
+         hidden without it. #}
+      <form id="follow" data-actor="{{ fediverse.actor }}" hidden>
+        <label for="follow-server">Or open it on your server:</label>
+        <input id="follow-server" name="server" required placeholder="mastodon.social" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url">
+        <button>Follow</button>
+      </form>
+    </div>
     <a class="p-author h-card u-author" href="/" hidden>Jan Hermann</a>
     {% for post in posts %}
       <article class="h-entry">
@@ -29,5 +40,48 @@
     {% endfor %}
   </div>
 </main>
+
+<script type="module">
+  const form = document.getElementById('follow');
+  const input = form.elements.server;
+  form.hidden = false;
+  input.addEventListener('input', () => input.setCustomValidity(''));
+
+  // The server in what was typed: "example.org", "@me@example.org" or a URL.
+  const parseServer = (text) => {
+    try {
+      const t = text.trim();
+      const { host } = new URL(/^https?:\/\//i.test(t) ? t : `https://${t.replace(/^.*@/, '')}`);
+      return host.includes('.') ? host : null;
+    } catch (e) {
+      return null;
+    }
+  };
+
+  // The server's follow page as a URL template, from its WebFinger. Servers that
+  // don't say (or don't let us ask) get Mastodon's address.
+  const followTemplate = async (server) => {
+    try {
+      const url = `https://${server}/.well-known/webfinger?resource=${encodeURIComponent(`https://${server}`)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      const { links } = await res.json();
+      const { template } = links.find((l) => l.rel === 'http://ostatus.org/schema/1.0/subscribe');
+      if (template.startsWith('https://') && template.includes('{uri}')) return template;
+    } catch (e) {}
+    return `https://${server}/authorize_interaction?uri={uri}`;
+  };
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const server = parseServer(input.value);
+    if (!server) {
+      input.setCustomValidity('Enter a server, e.g. mastodon.social');
+      input.reportValidity();
+      return;
+    }
+    const template = await followTemplate(server);
+    location.assign(template.replace('{uri}', () => encodeURIComponent(form.dataset.actor)));
+  });
+</script>
 
 {% include "templates/_footer.html" %}
