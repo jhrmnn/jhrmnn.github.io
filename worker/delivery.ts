@@ -10,36 +10,33 @@ const MAX_ATTEMPTS = 12; // ~2.5 days of backoff before giving up
 const MAX_BACKOFF_MS = 12 * 60 * 60 * 1000;
 const CLAIM_MS = 5 * 60 * 1000; // a claimed row is invisible to other runs this long
 const DEFAULT_BATCH = 40; // under Workers Free's 50 outbound requests per run
+const CHUNK = 10; // sent and recorded together
 
 export function backoffMs(attempts: number): number {
   return Math.min(60_000 * 2 ** Math.max(0, attempts - 1), MAX_BACKOFF_MS);
 }
 
-// Statements that store `activity` and queue it for every distinct follower
-// inbox (shared inboxes dedupe whole servers). Returned rather than run, so
-// callers can commit them atomically with their own bookkeeping.
-export function queueForFollowers(env: Env, activity: Json, now: number): D1PreparedStatement[] {
+// Statements that store activities and queue them for inboxes. Returned rather
+// than run, so callers can commit them atomically with their own bookkeeping.
+export function queue(
+  env: Env,
+  activities: Json[],
+  deliveries: { activity: string; inbox: string }[],
+  now: number,
+): D1PreparedStatement[] {
+  const bodies = activities.map((a) => ({ id: a.id, body: JSON.stringify(a) }));
   return [
-    storeActivity(env, activity, now),
+    // One that's still stored from before takes the current content.
+    env.DB.prepare(
+      `INSERT INTO activities (id, body, created_at)
+       SELECT value->>'id', value->>'body', ?2 FROM json_each(?1) WHERE true
+       ON CONFLICT (id) DO UPDATE SET body = excluded.body, created_at = excluded.created_at`,
+    ).bind(JSON.stringify(bodies), now),
     env.DB.prepare(
       `INSERT OR IGNORE INTO deliveries (activity, inbox, next_at)
-       SELECT ?1, inbox, ?2 FROM followers GROUP BY inbox`,
-    ).bind(activity.id, now),
+       SELECT value->>'activity', value->>'inbox', ?2 FROM json_each(?1)`,
+    ).bind(JSON.stringify(deliveries), now),
   ];
-}
-
-// Statements that store `activity` and queue it for one inbox.
-export function queueForInbox(env: Env, activity: Json, inbox: string, now: number): D1PreparedStatement[] {
-  return [
-    storeActivity(env, activity, now),
-    env.DB.prepare('INSERT OR IGNORE INTO deliveries (activity, inbox, next_at) VALUES (?1, ?2, ?3)')
-      .bind(activity.id, inbox, now),
-  ];
-}
-
-function storeActivity(env: Env, activity: Json, now: number): D1PreparedStatement {
-  return env.DB.prepare('INSERT OR IGNORE INTO activities (id, body, created_at) VALUES (?1, ?2, ?3)')
-    .bind(activity.id, JSON.stringify(activity), now);
 }
 
 export interface DeliveryReport {
@@ -48,10 +45,23 @@ export interface DeliveryReport {
   dropped: number;
 }
 
-// Send everything that's due, up to one batch.
+// Send everything that's due, up to one batch. In chunks, so that a run cut off
+// by a limit (signing takes CPU time) keeps what it has done.
 export async function deliverDue(env: Env): Promise<DeliveryReport> {
+  const total: DeliveryReport = { sent: 0, retrying: 0, dropped: 0 };
+  for (let left = Number(env.DELIVERY_BATCH) || DEFAULT_BATCH; left > 0; left -= CHUNK) {
+    const limit = Math.min(left, CHUNK);
+    const report = await deliverChunk(env, limit);
+    total.sent += report.sent;
+    total.retrying += report.retrying;
+    total.dropped += report.dropped;
+    if (report.sent + report.retrying + report.dropped < limit) break;
+  }
+  return total;
+}
+
+async function deliverChunk(env: Env, limit: number): Promise<DeliveryReport> {
   const now = Date.now();
-  const limit = Number(env.DELIVERY_BATCH) || DEFAULT_BATCH;
   // Claim atomically: one UPDATE moves the rows' next_at forward, so an
   // overlapping run (webhook and cron at once) can't pick the same rows.
   const { results: claimed } = await env.DB.prepare(

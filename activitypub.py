@@ -9,6 +9,7 @@ because servers only trust objects on the same host as their actor:
 
   ap.hrmnn.net/janh/actor         the actor (profile, public key)
   ap.hrmnn.net/janh/outbox        every post as a Create
+  ap.hrmnn.net/janh/featured      the pinned posts
   ap.hrmnn.net/janh/notes/<post>  each post as a Note; its `url` is the page
   ap.hrmnn.net/inbox, /janh/followers  handled by the Worker (worker/)
 
@@ -39,8 +40,10 @@ KEY_ID = f'{ACTOR_URL}#main-key'
 INBOX_URL = f'{AP_URL}/inbox'
 OUTBOX_URL = f'{ACCOUNT_URL}/outbox'
 FOLLOWERS_URL = f'{ACCOUNT_URL}/followers'
+FEATURED_URL = f'{ACCOUNT_URL}/featured'
 AS_CONTEXT = 'https://www.w3.org/ns/activitystreams'
 SECURITY_CONTEXT = 'https://w3id.org/security/v1'
+FEATURED_CONTEXT = {'featured': {'@id': 'http://joinmastodon.org/ns#featured', '@type': '@id'}}
 AS_PUBLIC = 'https://www.w3.org/ns/activitystreams#Public'
 AP_CONTENT_TYPE = 'application/activity+json'
 # The public half of the signing key. Committed (it's public); the private half
@@ -66,7 +69,7 @@ SITE_HEADERS = WEBFINGER_HEADERS
 # _ap/_headers: the ActivityPub content type, which Mastodon requires.
 AP_HEADERS = WEBFINGER_HEADERS + ''.join(
     f'{path}\n  Content-Type: {AP_CONTENT_TYPE}\n  Access-Control-Allow-Origin: *\n'
-    for path in [f'/{USERNAME}/actor', f'/{USERNAME}/outbox', f'/{USERNAME}/notes/*']
+    for path in [f'/{USERNAME}/actor', f'/{USERNAME}/outbox', f'/{USERNAME}/featured', f'/{USERNAME}/notes/*']
 )
 # Someone opening ap.hrmnn.net in a browser, e.g. from a mention of the account
 # in a bio, lands on the notes page, which says how to follow. That page must
@@ -126,6 +129,20 @@ def outbox(notes):
     }
 
 
+def featured(records):
+    """The posts pinned to the profile (`pinned: true` in their front matter).
+    Mastodon fetches these when it first loads the profile, so they show up even
+    on servers where nobody follows the account."""
+    items = [r['_activitypub']['note'] for r in records if r['_activitypub'].get('pinned')]
+    return {
+        '@context': AS_CONTEXT,
+        'id': FEATURED_URL,
+        'type': 'OrderedCollection',
+        'totalItems': len(items),
+        'orderedItems': items,
+    }
+
+
 def link(url, rel='nofollow noopener noreferrer'):
     """A link written the way Mastodon writes its own: the scheme sits in an
     invisible span, so it shows as `hrmnn.net` while its text is still the full
@@ -149,7 +166,7 @@ def actor(public_key_pem, published=None):
     """The actor. `published` (the first post's date) is what Mastodon shows as
     "Joined"."""
     obj = {
-        '@context': [AS_CONTEXT, SECURITY_CONTEXT],
+        '@context': [AS_CONTEXT, SECURITY_CONTEXT, FEATURED_CONTEXT],
         'id': ACTOR_URL,
         'type': 'Person',
         'preferredUsername': USERNAME,
@@ -159,6 +176,7 @@ def actor(public_key_pem, published=None):
         'inbox': INBOX_URL,
         'outbox': OUTBOX_URL,
         'followers': FOLLOWERS_URL,
+        'featured': FEATURED_URL,
         'manuallyApprovesFollowers': False,
         'discoverable': True,
         'icon': {
@@ -209,6 +227,7 @@ def write_all(records, site_dir, ap_dir, feed_path):
     for obj in notes:
         write_json(obj, ap_dir / site_path(obj['id']))
     write_json(outbox(notes), ap_dir / site_path(OUTBOX_URL))
+    write_json(featured(records), ap_dir / site_path(FEATURED_URL))
     if PUBLIC_KEY_PATH.exists():
         pem = PUBLIC_KEY_PATH.read_text().strip() + '\n'
     else:

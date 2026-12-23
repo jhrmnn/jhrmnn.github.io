@@ -1,3 +1,6 @@
+---
+pinned: true
+---
 Rooted but open.
 
 Pro-local yet cosmopolitan.\

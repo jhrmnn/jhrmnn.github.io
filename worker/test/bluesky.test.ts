@@ -173,12 +173,10 @@ describe('mirroring', () => {
   });
 
   it('does not affect the Fediverse when it fails', async () => {
-    world.setPosts([one]);
-    await sync(world.env);
     await world.env.DB.prepare('INSERT INTO followers (actor, inbox, since) VALUES (?1, ?2, 0)').bind(ALICE, REMOTE_SHARED_INBOX).run();
     world.bluesky.down = true;
     world.setPosts([two, one]);
     await runSync(world.env);
-    expect(world.sent.map((s) => s.body.type)).toEqual(['Create']);
+    expect(world.sent.map((s) => s.body.type).sort()).toEqual(['Create', 'Create', 'Update']);
   });
 });

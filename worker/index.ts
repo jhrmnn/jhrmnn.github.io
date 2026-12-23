@@ -10,7 +10,7 @@
 // in case a webhook was missed. Both also bring Bluesky up to date
 // (bluesky.ts).
 
-import { deliverDue, prune } from './delivery';
+import { prune } from './delivery';
 import { githubHook, runSync } from './github';
 import { inbox } from './inbox';
 import { AS_CONTEXT, Env, apJson, getSelf } from './types';
@@ -49,7 +49,6 @@ export default {
     ctx.waitUntil(
       (async () => {
         await runSync(env);
-        await deliverDue(env);
         await prune(env);
       })(),
     );

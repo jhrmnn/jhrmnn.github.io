@@ -48,12 +48,13 @@ host as their actor:
 | `ap.hrmnn.net/.well-known/webfinger` | the same file; Mastodon checks the actor's host too |
 | `ap.hrmnn.net/janh/actor` | the actor (profile, avatar, public key) |
 | `ap.hrmnn.net/janh/outbox` | every post as a `Create` |
+| `ap.hrmnn.net/janh/featured` | the pinned posts (`pinned: true` in a post's front matter) |
 | `ap.hrmnn.net/janh/notes/<post>` | each post as a `Note`; its `url` is the page on `hrmnn.net` |
 | `ap.hrmnn.net/feed.json` | a copy of `hrmnn.net/notes/feed.json`, read by sync |
 
 The site's files go to `_site/`, the federation host's to `_ap/`. A
 `_headers` file in each sets the content types (ActivityPub's for the actor,
-outbox and Notes). Each post page links its Note with
+outbox, pinned posts and Notes). Each post page links its Note with
 `<link rel="alternate" type="application/activity+json">`, so pasting a page
 URL into Mastodon's search finds the post. Profile and post links shown on
 Mastodon go to `hrmnn.net`, so `ap.` is rarely seen. A mention of the
@@ -69,15 +70,21 @@ messages:
   `Undo` of a follow, and `Delete` of an account. Anything else (likes, boosts,
   replies) is acknowledged and ignored.
 - **Sending**: after a deploy, *sync* compares the deployed post records
-  (`feed.json`) and the profile (`actor`) with what was last announced.
-  It then queues a `Create` of the Note for a new post, an `Update` for an
-  edited post or a changed profile, and a `Delete` for a removed post. Each goes
-  once to every distinct follower inbox (a server's shared inbox covers all its
-  users), signed with the actor's key. The D1 table `published` keeps, per
-  channel (`activitypub`), each record's id, a hash of the version announced,
-  and the Note's id. That's enough to spot a change and to name a deleted post's
-  Note. No content is stored, since the deployed files hold the current version
-  and git holds the old ones.
+  (`feed.json`) and the profile (`actor`) with what each follower's server was
+  sent, and queues what's missing there: a `Create` of the Note for a post it
+  doesn't have, an `Update` for an edited post or a changed profile, and a
+  `Delete` for a removed post. Each goes once to a server's shared inbox, which
+  covers all its users, signed with the actor's key. Servers can't be asked what
+  they have, so D1 keeps it: `published` has a row for every post there has ever
+  been, with a hash of its current version and the Note's id, and `sent` has the
+  version each inbox was sent. No content is stored, since the deployed files hold
+  the current version and git holds the old ones.
+- **A new follower's server** was sent nothing, so the next sync sends it all
+  posts, with their original dates (Mastodon keeps old ones out of home
+  timelines). It ignores those it already has, so it also gets an `Update` of
+  every edited post and a `Delete` of every removed one, in case it has outdated
+  copies. This waits until the server has our `Accept`, since Mastodon drops posts
+  from accounts nobody there follows.
 - **Mirroring to Bluesky** (`bluesky.ts`), see below.
 
 What triggers sending: the `deploy` job runs in the GitHub environment
@@ -91,7 +98,7 @@ again sends nothing new.
 
 `GET /janh/followers` returns the follower count only, not the list.
 
-State lives in D1 (`worker/migrations/`): followers, what was announced, the
+State lives in D1 (`worker/migrations/`): followers, what each was sent, the
 delivery queue, and recently seen activity ids.
 
 ## Bluesky
@@ -241,11 +248,9 @@ curl -sI https://www.hrmnn.net/notes/ | grep -i location  # https://hrmnn.net/no
 
 Then search for `@janh@hrmnn.net` on a Mastodon account and follow. The
 follow should be accepted within seconds, and the count at `/janh/followers`
-should go up. The next post you push shows up in that account's home timeline
-once the deploy finishes.
-
-The first sync (the first webhook, or the cron) only records the posts that
-already exist. Turning federation on doesn't re-post the archive.
+should go up. The existing posts appear on the profile after the next hourly run,
+and the next post you push shows up in that account's home timeline once the
+deploy finishes.
 
 Logs: dashboard → `hrmnn-net-ap` → Observability, or `npx wrangler tail -c worker/wrangler.toml`.
 
@@ -263,6 +268,12 @@ npx wrangler dev                        # the static site
 
 ## Limits and non-goals
 
+- On a server where nobody follows the account, only the pinned posts show up.
+  Mastodon doesn't read the outbox.
+- A deleted post can't come back under the same filename: Mastodon remembers the
+  Note's id and refuses it. Renaming a post deletes it and publishes a new one.
+- A delivery that fails for 2.5 days is given up, and that server isn't sent it
+  again.
 - Replies, likes and boosts aren't stored or shown on the site.
 - Outgoing requests are signed with draft-cavage only, which every server
   accepts. Incoming requests can use either format.
