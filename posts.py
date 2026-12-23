@@ -2,8 +2,8 @@
 """Render the blog. Each `posts/YYYY-MM-DD-slug.md` becomes a post record
 (`notes/YYYY-MM-DD-slug/post.json`, all of them in `notes/feed.json`), and
 everything else is rendered from the records: an h-entry permalink page at
-`notes/YYYY-MM-DD-slug/index.html`, an h-feed index at `notes/index.html`, and
-the ActivityPub documents (activitypub.py).
+`notes/YYYY-MM-DD-slug/index.html`, an h-feed index at `notes/index.html`, an
+RSS feed at `notes/feed.xml`, and the ActivityPub documents (activitypub.py).
 
 Emits IndieWeb microformats2 markup (h-card on the home page, h-entry here) so
 the notes are machine-readable to feed readers and other consumers. Reuses the
@@ -16,7 +16,9 @@ import json
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from datetime import date, datetime, time
+from email.utils import format_datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -36,6 +38,8 @@ ORDERED_PREFIX_RE = re.compile(r'^\d+\.\s*')
 TRAILING_BREAKS_RE = re.compile(r'(?:<br>)+$')
 BLOCK_START_RE = re.compile(r'<(?:p|h\d|blockquote|ul|ol)\b[^>]*>')
 FEED_URL = f'{BASE_URL}/notes/feed.json'
+RSS_URL = f'{BASE_URL}/notes/feed.xml'
+ATOM_NS = 'http://www.w3.org/2005/Atom'
 AUTHOR = {'name': 'Jan Hermann', 'url': BASE_URL, 'avatar': f'{BASE_URL}/profile-pic-web.png'}
 FEED_HEADERS = """\
 /notes/feed.json
@@ -283,6 +287,33 @@ def feed(records):
     }
 
 
+def rss(feed):
+    """notes/feed.xml: the JSON Feed as RSS 2.0, for readers that don't take
+    JSON Feed. RSS rather than Atom because it lets an item go without a title,
+    as untitled notes do."""
+    ET.register_namespace('atom', ATOM_NS)
+    root = ET.Element('rss', version='2.0')
+    channel = ET.SubElement(root, 'channel')
+
+    def add(parent, tag, text, **attrs):
+        ET.SubElement(parent, tag, attrs).text = text
+
+    add(channel, 'title', feed['title'])
+    add(channel, 'link', feed['home_page_url'])
+    add(channel, 'description', 'Notes by Jan Hermann.')
+    add(channel, 'language', feed['language'])
+    add(channel, f'{{{ATOM_NS}}}link', None, rel='self', type='application/rss+xml', href=RSS_URL)
+    for record in feed['items']:
+        item = ET.SubElement(channel, 'item')
+        if 'title' in record:
+            add(item, 'title', record['title'])
+        add(item, 'link', record['url'])
+        add(item, 'guid', record['id'])
+        add(item, 'pubDate', format_datetime(datetime.fromisoformat(record['date_published'])))
+        add(item, 'description', record['content_html'])
+    return ET.tostring(root, encoding='utf-8', xml_declaration=True) + b'\n'
+
+
 def write_json(obj, dest):
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
@@ -315,7 +346,7 @@ def main(argv):
     settings = {'now': now, 'generated': a.generated}
 
     # First the records, newest first: they are the source for everything
-    # below. Then the pages, the feed and the ActivityPub documents (plus the
+    # below. Then the pages, the feeds and the ActivityPub documents (plus the
     # actor), all derived from them, and the content types that go with them.
     records = sorted(
         (parse_post(f) for f in a.posts_dir.glob('*.md')),
@@ -325,7 +356,9 @@ def main(argv):
     posts = [page(r) for r in records]
     for post in posts:
         write_json(post['record'], a.outdir / 'notes' / post['segment'] / 'post.json')
-    write_json(feed(records), a.outdir / 'notes' / 'feed.json')
+    json_feed = feed(records)
+    write_json(json_feed, a.outdir / 'notes' / 'feed.json')
+    (a.outdir / 'notes' / 'feed.xml').write_bytes(rss(json_feed))
 
     env = make_env('templates/post.html.in')  # HTML env, shared with the index
     for post in posts:
@@ -348,7 +381,7 @@ def main(argv):
 
     activitypub.write_all(records, a.outdir, a.ap_out, a.outdir / 'notes' / 'feed.json')
     (a.outdir / '_headers').write_text(FEED_HEADERS + activitypub.SITE_HEADERS)
-    print(f'rendered {len(posts)} post(s) + blog index + feed + ActivityPub', file=sys.stderr)
+    print(f'rendered {len(posts)} post(s) + blog index + feeds + ActivityPub', file=sys.stderr)
 
 
 if __name__ == '__main__':
