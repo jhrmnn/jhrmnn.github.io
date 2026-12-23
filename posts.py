@@ -125,14 +125,15 @@ def extract_leading_title(body):
     return title, '\n'.join(lines[i + 1:])
 
 
-FEDIVERSE_META = {'pinned', 'fediverse_version'}
+# `pinned` is what `fediverse_pinned` was called at first, so it's in the history.
+FEDIVERSE_META = {'fediverse_pinned', 'fediverse_version', 'pinned'}
 
 
 def split_front_matter(text):
     """A post file's metadata and body. The optional YAML front matter takes
-    `title`, and for the Fediverse (activitypub.py) `pinned: true` to pin the post
-    to the profile and `fediverse_version: 2` (3, ...) to delete it there and send
-    it anew."""
+    `title`, and for the Fediverse (activitypub.py) `fediverse_pinned: true` to pin
+    the post to the profile and `fediverse_version: 2` (3, ...) to delete it there
+    and send it anew."""
     if not text.startswith('---\n'):
         return {}, text
     _, front_matter, body = text.split('---\n', 2)
@@ -232,7 +233,7 @@ def parse_post(path):
         published,
         updated,
         activitypub.note_id(path.stem, version),
-        meta.get('pinned', False),
+        meta.get('fediverse_pinned', False),
     )
 
 

@@ -133,7 +133,8 @@ def outbox(notes):
 
 
 def featured(records):
-    """The posts pinned to the profile (`pinned: true` in their front matter).
+    """The posts pinned to the profile (`fediverse_pinned: true` in their front
+    matter).
     Mastodon fetches these when it first loads the profile, so they show up even
     on servers where nobody follows the account."""
     items = [r['_activitypub']['note'] for r in records if r['_activitypub'].get('pinned')]

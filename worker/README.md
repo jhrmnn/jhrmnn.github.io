@@ -48,7 +48,7 @@ host as their actor:
 | `ap.hrmnn.net/.well-known/webfinger` | the same file; Mastodon checks the actor's host too |
 | `ap.hrmnn.net/janh/actor` | the actor (profile, avatar, public key) |
 | `ap.hrmnn.net/janh/outbox` | every post as a `Create` |
-| `ap.hrmnn.net/janh/featured` | the pinned posts (`pinned: true` in a post's front matter) |
+| `ap.hrmnn.net/janh/featured` | the pinned posts (`fediverse_pinned: true` in a post's front matter) |
 | `ap.hrmnn.net/janh/notes/<post>` | each post as a `Note`; its `url` is the page on `hrmnn.net` |
 | `ap.hrmnn.net/feed.json` | a copy of `hrmnn.net/notes/feed.json`, read by sync |
 
