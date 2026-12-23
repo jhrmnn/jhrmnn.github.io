@@ -159,15 +159,14 @@ describe('sync', () => {
   const post2 = post('2026-12-02-second', '<p>Second', { title: 'Second' });
 
   beforeEach(async () => {
+    // Two servers that are up to date with one post.
     world.setPosts([post1]);
-    expect(await sync(world.env)).toEqual({ baseline: 2, create: 0, update: 0, delete: 0 });
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
     await addFollower('https://remote.example/users/bob', REMOTE_SHARED_INBOX);
     await addFollower('https://other.example/users/carol', 'https://other.example/inbox');
-  });
-
-  it('announces nothing on the first run', async () => {
-    expect(await rows('SELECT * FROM deliveries')).toEqual([]);
+    expect(await sync(world.env)).toEqual({ create: 1, update: 1, delete: 0 });
+    expect(await deliverDue(world.env)).toEqual({ sent: 4, retrying: 0, dropped: 0 });
+    world.sent = [];
   });
 
   it('sends a new post as a Create, once per server, signed', async () => {
@@ -224,15 +223,131 @@ describe('sync', () => {
     await deliverDue(world.env);
     expect(world.sent[0].body).toMatchObject({ type: 'Update', object: { id: SELF, type: 'Person' } });
   });
+
+  it('sends the profile again when the pinned posts change', async () => {
+    const featured = 'https://ap.hrmnn.net/janh/featured';
+    world.site.set(ACTOR_PATH, selfActor(selfKeys.publicPem, { featured }));
+    world.site.set('/janh/featured', { orderedItems: [] });
+    expect(await sync(world.env)).toEqual({ create: 0, update: 1, delete: 0 });
+    expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
+    world.site.set('/janh/featured', { orderedItems: [post1.note.id] });
+    expect(await sync(world.env)).toEqual({ create: 0, update: 1, delete: 0 });
+  });
+
+  it('deletes nothing when the feed is broken', async () => {
+    world.site.set('/feed.json', { version: 'x' });
+    await expect(sync(world.env)).rejects.toThrow('not deployed');
+    expect(await rows('SELECT * FROM deliveries')).toEqual([]);
+  });
+});
+
+describe("a new follower's server", () => {
+  const DAVE = 'https://new.example/users/dave';
+  const NEW_INBOX = 'https://new.example/inbox';
+  const plain = post('2026-12-01-plain', '<p>Plain', { published: '2024-12-30T21:55:35+01:00' });
+  const edited = post('2026-12-02-edited', '<p>Edited', { updated: '2026-12-03T10:00:00+01:00' });
+  const removed = post('2026-12-03-removed', '<p>Removed');
+  const sentTo = (inbox: string) =>
+    world.sent.filter((s) => s.url === inbox).map((s) => `${s.body.type} ${s.body.object.id}`).sort();
+  const everything = [
+    `Create ${plain.note.id}`,
+    `Create ${edited.note.id}`,
+    `Delete ${removed.note.id}`,
+    `Update ${SELF}`,
+    `Update ${edited.note.id}`,
+  ];
+
+  beforeEach(async () => {
+    // A history with one server following along: a post came and went.
+    await addFollower(ALICE, REMOTE_SHARED_INBOX);
+    world.setPosts([removed, edited, plain]);
+    await sync(world.env);
+    world.setPosts([edited, plain]);
+    await sync(world.env);
+    await deliverDue(world.env);
+    world.sent = [];
+  });
+
+  it('gets everything, with the original dates, and the others get nothing', async () => {
+    await addFollower(DAVE, NEW_INBOX);
+    await sync(world.env);
+    await deliverDue(world.env);
+    expect(sentTo(NEW_INBOX)).toEqual(everything);
+    expect(sentTo(REMOTE_SHARED_INBOX)).toEqual([]);
+    const create = world.sent.find((s) => s.body.id === `${plain.note.id}#create`)!.body;
+    expect(create).toMatchObject({ published: plain.note.published, object: plain.note });
+    expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
+  });
+
+  it('gets nothing more when another one there follows', async () => {
+    await addFollower('https://remote.example/users/bob', REMOTE_SHARED_INBOX);
+    expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
+  });
+
+  it('gets everything again when followed anew after the last one there left', async () => {
+    await world.env.DB.prepare('DELETE FROM followers').run();
+    await sync(world.env);
+    await addFollower(ALICE, REMOTE_SHARED_INBOX);
+    await sync(world.env);
+    await deliverDue(world.env);
+    expect(sentTo(REMOTE_SHARED_INBOX)).toEqual(everything);
+  });
+
+  it('is sent nothing before the follow is through', async () => {
+    world.inboxStatus = () => 503;
+    await call(await cavageRequest(aliceKeys.privateKey, ALICE_KEY, follow()));
+    await world.env.DB.prepare('DELETE FROM sent').run();
+    // Alice followed just now.
+    await world.env.DB.prepare('UPDATE followers SET since = ?1').bind(Date.now()).run();
+    expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
+    // A while ago, but her server hasn't got our Accept.
+    await world.env.DB.prepare('UPDATE followers SET since = 0').run();
+    expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
+    // It has.
+    await world.env.DB.prepare('DELETE FROM deliveries').run();
+    expect(await sync(world.env)).toEqual({ create: 2, update: 2, delete: 1 });
+  });
+
+  it('gets the current text even if the Create is still stored from before', async () => {
+    const now = post('2026-12-01-plain', '<p>Plain, reworded', { published: plain.record.date_published });
+    world.setPosts([edited, now]);
+    await addFollower(DAVE, NEW_INBOX);
+    await sync(world.env);
+    await deliverDue(world.env);
+    const create = world.sent.find((s) => s.url === NEW_INBOX && s.body.id === `${plain.note.id}#create`)!.body;
+    expect(create.object.content).toBe('<p>Plain, reworded');
+  });
+});
+
+describe('a server followed since before the `sent` table (migration 0003)', () => {
+  it('gets the posts that were never announced', async () => {
+    const old = post('2024-12-30-old', '<p>Old');
+    world.setPosts([old]);
+    await addFollower(ALICE, REMOTE_SHARED_INBOX);
+    await world.env.DB.prepare(`INSERT INTO published VALUES ('activitypub', ?1, ?2, 'x', 0, 0)`)
+      .bind(old.record.id, old.note.id).run();
+    expect(await sync(world.env)).toEqual({ create: 1, update: 1, delete: 0 });
+  });
 });
 
 describe('delivery', () => {
   beforeEach(async () => {
     world.setPosts([]);
-    await sync(world.env);
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
+    await sync(world.env);
+    await deliverDue(world.env);
+    world.sent = [];
     world.setPosts([post('2026-12-05-new', '<p>New')]);
     await sync(world.env);
+  });
+
+  it('sends up to a batch, over several chunks', async () => {
+    world.setPosts(Array.from({ length: 25 }, (_, i) => post(`2026-12-06-n${i}`, `<p>${i}`)));
+    await sync(world.env); // 25 new ones, and the one before is created and deleted
+    world.env.DELIVERY_BATCH = '22';
+    expect(await deliverDue(world.env)).toEqual({ sent: 22, retrying: 0, dropped: 0 });
+    expect(await deliverDue(world.env)).toEqual({ sent: 5, retrying: 0, dropped: 0 });
+    expect(new Set(world.sent.map((s) => s.body.id)).size).toBe(27);
   });
 
   it('retries a failed delivery later, then sends it', async () => {
@@ -272,7 +387,7 @@ describe('delivery', () => {
 describe('retiring the old account (migration 0002)', () => {
   const OLD = 'https://ap.hrmnn.net/actor';
 
-  it('sends its Delete, signed as the old actor, and starts the new one afresh', async () => {
+  it('sends its Delete, signed as the old actor, and forgets its state', async () => {
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
     await addFollower('https://remote.example/users/bob', REMOTE_SHARED_INBOX);
     await world.env.DB.batch([
@@ -283,7 +398,7 @@ describe('retiring the old account (migration 0002)', () => {
     for (const q of migration.queries) await world.env.DB.prepare(q).run();
 
     world.setPosts([post('2026-12-01-first', '<p>First')]);
-    expect(await sync(world.env)).toEqual({ baseline: 2, create: 0, update: 0, delete: 0 });
+    expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
     expect(await deliverDue(world.env)).toEqual({ sent: 1, retrying: 0, dropped: 0 });
     expect(world.sent[0].url).toBe(REMOTE_SHARED_INBOX);
     expect(world.sent[0].body).toMatchObject({ type: 'Delete', actor: OLD, object: OLD });
@@ -321,8 +436,10 @@ describe('GitHub webhook', () => {
 
   it('syncs and delivers when production is deployed', async () => {
     world.setPosts([]);
-    await sync(world.env);
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
+    await sync(world.env);
+    await deliverDue(world.env);
+    world.sent = [];
     world.setPosts([post('2026-12-06-hooked', '<p>Hooked')]);
 
     expect((await hook('deployment_status', deployed('preview'))).status).toBe(204);
