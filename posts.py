@@ -125,37 +125,60 @@ def extract_leading_title(body):
     return title, '\n'.join(lines[i + 1:])
 
 
-def git_dates(path):
-    """First and last git author dates touching `path`, as ISO-8601 strings,
-    or (None, None) if the file isn't tracked yet (e.g. a brand-new post in
-    local dev, or git history unavailable). The last date drives dt-updated,
-    which surfaces the visible "updated …" badge on an edited post. Needs full
-    history at render time (CI checks out with fetch-depth: 0) and git present
-    in the render image — without git, checkout falls back to a REST tarball
-    with no .git and every post would silently lose its timestamps.
+def split_front_matter(text):
+    """A post file's metadata and body. The optional YAML front matter takes
+    `title`, and `pinned: true` to pin the post to the Fediverse profile."""
+    if not text.startswith('---\n'):
+        return {}, text
+    _, front_matter, body = text.split('---\n', 2)
+    return yaml.safe_load(front_matter) or {}, body
+
+
+def git(*args):
+    """Run git; None if it's missing or fails, with a warning.
 
     `safe.directory=*` defuses git's dubious-ownership guard, which otherwise
     aborts when the checkout is owned by a different user than the render
     process (common in containers)."""
     try:
-        proc = subprocess.run(
-            ['git', '-c', 'safe.directory=*', 'log', '--format=%aI', '--', str(path)],
-            capture_output=True,
-            text=True,
-        )
+        proc = subprocess.run(['git', '-c', 'safe.directory=*', *args], capture_output=True, text=True)
     except FileNotFoundError:
         # git missing entirely (e.g. not installed in the render image): this is
         # a real misconfiguration, not an untracked post, so make it loud.
-        print(f'warning: git not found; {path} loses its timestamps', file=sys.stderr)
-        return None, None
+        print('warning: git not found; posts lose their timestamps', file=sys.stderr)
+        return None
     if proc.returncode != 0:
         # Not a git repo (e.g. REST-tarball checkout) or another git error.
-        print(f'warning: git log failed for {path}: {proc.stderr.strip()}', file=sys.stderr)
-        return None, None
-    out = proc.stdout.split()
-    if not out:
+        print(f'warning: git {args[0]} failed: {proc.stderr.strip()}', file=sys.stderr)
+        return None
+    return proc.stdout
+
+
+def git_dates(path):
+    """When `path` was first committed and last edited (git author dates), as
+    ISO-8601 strings, or (None, None) if the file isn't tracked yet (e.g. a
+    brand-new post in local dev, or git history unavailable). The last date
+    drives dt-updated, which surfaces the visible "updated …" badge on an edited
+    post. (Un)pinning a post isn't an edit. Needs full history at render time (CI
+    checks out with fetch-depth: 0) and git present in the render image — without
+    git, checkout falls back to a REST tarball with no .git and every post would
+    silently lose its timestamps."""
+    log = git('log', '--format=%H %aI', '--', str(path))
+    if not log:
         return None, None  # tracked repo but file not committed yet (local dev)
-    return out[-1], out[0]  # git log is newest-first: oldest, newest
+    commits = [line.split() for line in log.splitlines()]  # newest first
+
+    def content(commit):
+        text = git('show', f'{commit}:./{path}')
+        if text is None:
+            return None
+        meta, body = split_front_matter(text)
+        return {k: v for k, v in meta.items() if k != 'pinned'}, body.strip()
+
+    contents = [content(commit) for commit, _ in commits] if len(commits) > 1 else []
+    edited = next((date for (_, date), new, old in zip(commits, contents, contents[1:]) if new != old), None)
+    first = commits[-1][1]
+    return first, edited or first
 
 
 def publication_date(day, first_commit):
@@ -173,12 +196,7 @@ def publication_date(day, first_commit):
 def parse_post(path):
     """Read one `posts/YYYY-MM-DD-slug.md` into its post record (see
     `post_record`). Everything else about the post derives from the record."""
-    text = path.read_text()
-    meta = {}
-    body = text
-    if text.startswith('---\n'):
-        _, front_matter, body = text.split('---\n', 2)
-        meta = yaml.safe_load(front_matter) or {}
+    meta, body = split_front_matter(path.read_text())
     m = FILENAME_RE.search(path.name)
     if not m:
         sys.exit(f'error: post filename must be YYYY-MM-DD-slug.md: {path.name}')
@@ -187,9 +205,8 @@ def parse_post(path):
     # /notes/2026-05-05-consciousness/, so the date lives in the URL too.
     canonical = f'{BASE_URL}/notes/{path.stem}/'
     # Timestamps come from git: the first commit pins the publication time (see
-    # publication_date), the latest is the last edit. When a post has been
-    # committed more than once, the edit time becomes date_modified, which
-    # drives the page's "updated" badge and an Update to followers.
+    # publication_date). When a later one changed the text, the last such
+    # edit's time becomes date_modified, which drives the page's "updated" badge and an Update to followers.
     first_commit, last_commit = git_dates(path)
     published = publication_date(date(int(year), int(month), int(day)), first_commit)
     updated = last_commit if first_commit and last_commit != first_commit else None
@@ -207,6 +224,7 @@ def parse_post(path):
         published,
         updated,
         activitypub.note_id(path.stem),
+        meta.get('pinned', False),
     )
 
 
@@ -254,7 +272,7 @@ def html_to_text(content_html):
     return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
-def post_record(canonical, title, content_html, published, updated, note_url):
+def post_record(canonical, title, content_html, published, updated, note_url, pinned):
     """A post as a protocol-neutral record, written to notes/<segment>/post.json
     and collected in notes/feed.json. Every published form derives from it: the
     page, the ActivityPub Note (activitypub.py), and the Bluesky post
@@ -272,6 +290,8 @@ def post_record(canonical, title, content_html, published, updated, note_url):
     if updated:
         record['date_modified'] = updated
     record['_activitypub'] = {'note': note_url}
+    if pinned:
+        record['_activitypub']['pinned'] = True
     return record
 
 

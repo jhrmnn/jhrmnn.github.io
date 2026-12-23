@@ -59,10 +59,6 @@ AVATAR_URL = f'{BASE_URL}/profile-pic-web.png'
 # (templates/_head.html).
 PROFILE_URL = f'{AP_URL}/'
 
-# Posts pinned to the profile. Mastodon fetches these when it first loads the
-# profile, so they show up even on servers where nobody follows the account.
-PINNED = ['2026-08-16-rooted-but-open']
-
 WEBFINGER_HEADERS = """\
 /.well-known/webfinger
   Content-Type: application/jrd+json
@@ -133,11 +129,11 @@ def outbox(notes):
     }
 
 
-def featured(notes):
-    pinned = [note_id(segment) for segment in PINNED]
-    items = [i for i in pinned if i in {n['id'] for n in notes}]
-    if items != pinned:
-        print('warning: a post in PINNED does not exist', file=sys.stderr)
+def featured(records):
+    """The posts pinned to the profile (`pinned: true` in their front matter).
+    Mastodon fetches these when it first loads the profile, so they show up even
+    on servers where nobody follows the account."""
+    items = [r['_activitypub']['note'] for r in records if r['_activitypub'].get('pinned')]
     return {
         '@context': AS_CONTEXT,
         'id': FEATURED_URL,
@@ -231,7 +227,7 @@ def write_all(records, site_dir, ap_dir, feed_path):
     for obj in notes:
         write_json(obj, ap_dir / site_path(obj['id']))
     write_json(outbox(notes), ap_dir / site_path(OUTBOX_URL))
-    write_json(featured(notes), ap_dir / site_path(FEATURED_URL))
+    write_json(featured(records), ap_dir / site_path(FEATURED_URL))
     if PUBLIC_KEY_PATH.exists():
         pem = PUBLIC_KEY_PATH.read_text().strip() + '\n'
     else:
