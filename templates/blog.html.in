@@ -13,7 +13,7 @@
 <main>
   <div class="h-feed">
     <h1 class="p-name">Notes</h1>
-    <div class="follow">
+    <aside class="follow">
       <p>Follow <code>{{ fediverse.handle }}</code> from Mastodon or any other Fediverse server by searching for it there.
       {# Remote follow, the way Mastodon does it: ask the visitor's server for its
          "subscribe" page and open that for our actor. Needs JavaScript, so it's
@@ -23,7 +23,7 @@
         <input id="follow-server" name="server" required placeholder="mastodon.social" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url">
         <button>Follow</button>
       </form>
-    </div>
+    </aside>
     <a class="p-author h-card u-author" href="/" hidden>Jan Hermann</a>
     {% for post in posts %}
       <article class="h-entry">
