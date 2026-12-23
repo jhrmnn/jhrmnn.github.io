@@ -11,6 +11,7 @@ Jinja environment and output normalisation from `render.py` so blog pages come
 out identical in style to the rest of the site.
 """
 import argparse
+import hashlib
 import html
 import json
 import re
@@ -214,6 +215,22 @@ def display_date(timestamp):
     return datetime.fromisoformat(timestamp).strftime('%-d %B %Y')
 
 
+def bluesky_key(record):
+    """The key of a note's Bluesky post, which the Worker derives from the note
+    (recordKey in worker/bluesky.ts; the same example is tested there), so the
+    page can link the post before it exists.
+
+    >>> bluesky_key({'id': 'https://hrmnn.net/notes/2026-09-10-agent-virus/',
+    ...              'date_published': '2026-09-10T22:45:53+02:00'})
+    '3mv6wawa3gdk3'
+    """
+    digest = hashlib.sha256(record['id'].encode()).digest()
+    seconds = int(datetime.fromisoformat(record['date_published']).timestamp())
+    micros = seconds * 1_000_000 + int.from_bytes(digest[:4], 'big') % 1000
+    bits = micros << 10 | int.from_bytes(digest[4:8], 'big') % 1024
+    return ''.join('234567abcdefghijklmnopqrstuvwxyz'[bits >> 5 * i & 31] for i in reversed(range(13)))
+
+
 def page(record):
     """What the page templates see for a post: the record's values, plus
     display-only forms computed from them. Nothing here comes from anywhere
@@ -230,6 +247,9 @@ def page(record):
         # The post's ActivityStreams Note, advertised from the page via
         # <link rel="alternate">.
         'note_url': record['_activitypub']['note'],
+        # Where to comment on Bluesky, and where the approved comments are.
+        'bluesky_url': f'https://bsky.app/profile/{BLUESKY_HANDLE}/post/{bluesky_key(record)}',
+        'comments_url': activitypub.comments_url(path.strip('/').split('/')[-1]),
         # The templates omit p-name when absent so microformats2 parsers treat
         # the post as a note.
         'title': record.get('title'),

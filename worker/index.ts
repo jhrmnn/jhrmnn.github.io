@@ -2,18 +2,26 @@
 // outbox, Notes), is static and served straight from the assets. Only the
 // paths listed in wrangler.toml's run_worker_first reach this code:
 //
-//   POST /inbox            receive Follow / Undo / Delete      (inbox.ts)
-//   GET  /janh/followers   follower count                      (below)
-//   POST /hooks/github     deploy finished: announce changes   (github.ts)
+//   POST /inbox                 receive follows and replies         (inbox.ts)
+//   GET  /janh/followers        follower count                      (below)
+//   GET  /janh/comments/<slug>  a note's approved comments          (comments.ts)
+//   ...  /review                approve comments, behind a sign-in  (review.ts)
+//   GET  /pending/<token>.xml   feed of comments to approve         (review.ts)
+//   POST /hooks/github          deploy finished: announce changes   (github.ts)
 //
-// The cron trigger retries failed deliveries and re-runs the (idempotent) sync
-// in case a webhook was missed. Both also bring Bluesky up to date
-// (bluesky.ts).
+// The hourly cron trigger retries failed deliveries and re-runs the
+// (idempotent) sync in case a webhook was missed. Both also bring Bluesky up to
+// date (bluesky.ts). A second one, half an hour later, collects the comments
+// from Bluesky; it's separate because each run has its own request limit.
 
+import { collectBluesky, comments } from './comments';
 import { deliverDue, prune } from './delivery';
 import { githubHook, runSync } from './github';
 import { inbox } from './inbox';
+import { pendingFeed, review } from './review';
 import { AS_CONTEXT, Env, apJson, getSelf } from './types';
+
+const COMMENTS_CRON = '30 * * * *'; // as in wrangler.toml
 
 async function followers(env: Env): Promise<Response> {
   const self = await getSelf(env);
@@ -28,16 +36,23 @@ function methodNotAllowed(allow: string): Response {
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
-    const { pathname } = new URL(request.url);
+    const { pathname, origin } = new URL(request.url);
+    const reading = request.method === 'GET' || request.method === 'HEAD';
     try {
       switch (pathname) {
         case '/inbox':
           return request.method === 'POST' ? await inbox(request, env, ctx) : methodNotAllowed('POST');
         case '/janh/followers':
-          return request.method === 'GET' || request.method === 'HEAD' ? await followers(env) : methodNotAllowed('GET');
+          return reading ? await followers(env) : methodNotAllowed('GET');
         case '/hooks/github':
           return request.method === 'POST' ? await githubHook(request, env, ctx) : methodNotAllowed('POST');
+        case '/review':
+          return reading || request.method === 'POST' ? await review(request, env) : methodNotAllowed('GET, POST');
       }
+      const slug = pathname.match(/^\/janh\/comments\/([\w-]+)$/)?.[1];
+      if (slug) return reading ? await comments(env, slug) : methodNotAllowed('GET');
+      const token = pathname.match(/^\/pending\/([0-9a-f]+)\.xml$/)?.[1];
+      if (token) return reading ? await pendingFeed(env, origin, token) : methodNotAllowed('GET');
     } catch (e) {
       console.log(`error handling ${request.method} ${pathname}: ${(e as Error).stack}`);
       return new Response('Internal Server Error', { status: 500 });
@@ -45,7 +60,11 @@ export default {
     return env.ASSETS.fetch(request);
   },
 
-  async scheduled(_controller, env, ctx): Promise<void> {
+  async scheduled(controller, env, ctx): Promise<void> {
+    if (controller.cron === COMMENTS_CRON) {
+      ctx.waitUntil(collectBluesky(env).then((report) => console.log(`comments: ${JSON.stringify(report)}`)));
+      return;
+    }
     ctx.waitUntil(
       (async () => {
         await runSync(env);

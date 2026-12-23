@@ -10,9 +10,13 @@ import { Env } from './types';
 
 const ENVIRONMENT = 'production';
 
-function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null {
+export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null {
   if (!/^([0-9a-f]{2})+$/i.test(hex)) return null;
   return new Uint8Array(hex.match(/../g)!.map((h) => parseInt(h, 16)));
+}
+
+export function hmacKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
 // Check X-Hub-Signature-256 (HMAC-SHA256 of the raw body) in constant time.
@@ -20,9 +24,7 @@ export async function verifyGitHubSignature(secret: string, body: string, header
   if (!secret || !header?.startsWith('sha256=')) return false;
   const mac = hexToBytes(header.slice('sha256='.length));
   if (!mac) return false;
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
-  return crypto.subtle.verify('HMAC', key, mac, enc.encode(body));
+  return crypto.subtle.verify('HMAC', await hmacKey(secret), mac, new TextEncoder().encode(body));
 }
 
 export async function runSync(env: Env): Promise<void> {

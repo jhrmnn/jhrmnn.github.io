@@ -89,6 +89,9 @@ describe('the post for a note', () => {
     expect(a).toMatch(/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/);
     expect(again).toBe(a);
     expect(b).not.toBe(a);
+    // The page links the post by a key computed in posts.py (bluesky_key).
+    const published = '2026-09-10T22:45:53+02:00';
+    expect(await recordKey(post('2026-09-10-agent-virus', '', { published }).record)).toBe('3mv6wawa3gdk3');
   });
 });
 

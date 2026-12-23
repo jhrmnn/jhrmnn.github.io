@@ -15,6 +15,7 @@ export const REMOTE_SHARED_INBOX = 'https://remote.example/inbox';
 export const DID = 'did:web:jan.hrmnn.net';
 export const PDS = 'https://jan.hrmnn.net';
 export const APP_PASSWORD = 'abcd-efgh-ijkl-mnop';
+export const APPVIEW = 'https://public.api.bsky.app';
 export const WEBHOOK_SECRET = 'test-webhook-secret';
 
 const RSA = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const;
@@ -111,6 +112,8 @@ export class World {
   // The Bluesky account's server: its posts by key, the write methods called,
   // text it refuses, and whether it's down.
   bluesky = { posts: new Map<string, Json>(), calls: [] as string[], refuse: '', down: false };
+  // What Bluesky's public API knows: posts by URI, replies among them.
+  appview = new Map<string, Json>();
   env: Env;
 
   constructor(
@@ -138,6 +141,8 @@ export class World {
       body: {
         id: ALICE,
         type: 'Person',
+        preferredUsername: 'alice',
+        name: 'Alice',
         inbox: ALICE_INBOX,
         endpoints: { sharedInbox: REMOTE_SHARED_INBOX },
         publicKey: { id: ALICE_KEY, owner: ALICE, publicKeyPem: alice.publicPem },
@@ -167,6 +172,21 @@ export class World {
       records: page.map((k) => ({ uri: `at://${DID}/app.bsky.feed.post/${k}`, value: this.bluesky.posts.get(k) })),
       ...(page.length === 2 ? { cursor: page[1] } : {}),
     });
+  }
+
+  bskyApi(url: URL): Response {
+    const view = (uri: string) => {
+      const replies = [...this.appview.values()].filter((p) => p.record.reply?.parent.uri === uri);
+      return { ...this.appview.get(uri), replyCount: replies.length };
+    };
+    if (url.pathname.endsWith('getPosts')) {
+      const uris = url.searchParams.getAll('uris');
+      if (uris.length === 0 || uris.length > 25) return new Response(null, { status: 400 });
+      return Response.json({ posts: uris.filter((u) => this.appview.has(u)).map(view) });
+    }
+    const uri = url.searchParams.get('uri')!;
+    const replies = [...this.appview.values()].filter((p) => p.record.reply?.parent.uri === uri && !p.hidden);
+    return Response.json({ thread: { post: view(uri), replies: [...replies.map((post) => ({ post })), { notFound: true }] } });
   }
 
   pds(req: Request, body: Json): Response {
@@ -200,6 +220,7 @@ export class World {
         return new Response(null, { status: this.inboxStatus(req.url) });
       }
       if (req.url.startsWith(PDS)) return this.listPosts(new URL(req.url));
+      if (req.url.startsWith(APPVIEW)) return this.bskyApi(new URL(req.url));
       const doc = this.remote.get(req.url);
       if (!doc) return new Response('Not found', { status: 404 });
       return doc.body ? Response.json(doc.body, { status: doc.status }) : new Response(null, { status: doc.status });
@@ -209,7 +230,7 @@ export class World {
 
 export async function resetDb(): Promise<void> {
   await testEnv.DB.batch(
-    ['followers', 'published', 'activities', 'deliveries', 'seen', 'meta'].map((t) =>
+    ['followers', 'published', 'activities', 'deliveries', 'seen', 'meta', 'comments'].map((t) =>
       testEnv.DB.prepare(`DELETE FROM ${t}`),
     ),
   );

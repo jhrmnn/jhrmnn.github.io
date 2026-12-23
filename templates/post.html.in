@@ -3,6 +3,7 @@
 {% set canonical = post.canonical %}
 {% set ap_alternate = post.note_url %}
 {% include "templates/_head.html" %}
+{% from "templates/_fediverse.html" import server_box, server_script %}
 
 <nav aria-label="Sections">
   <ul>
@@ -31,6 +32,45 @@
 {{ post.content_html }}
     </div>
   </article>
+
+  {# Comments are replies on Bluesky or the Fediverse, shown once approved
+     (worker/comments.ts). #}
+  <section id="comments" data-comments="{{ post.comments_url }}">
+    <aside class="follow">
+      <form class="fediverse" data-uri="{{ post.note_url }}">
+        <p>Comment on <a href="{{ post.bluesky_url }}">Bluesky</a> or the Fediverse<span class="no-box"> (search for this page&rsquo;s address on your server)</span>{{ server_box('Reply') }}. Replies appear here once approved.
+      </form>
+    </aside>
+  </section>
 </main>
+
+{{ server_script() }}
+
+<script type="module">
+  const section = document.getElementById('comments');
+
+  const element = (tag, props, ...children) => {
+    const el = Object.assign(document.createElement(tag), props);
+    el.append(...children);
+    return el;
+  };
+  const link = (href, text) => element('a', { href, rel: 'nofollow ugc noopener' }, text);
+
+  // Everything goes in as text, never as HTML. Only web addresses become links.
+  const linked = (text) => text.split(/(https?:\/\/[^\s<>"]*[^\s<>"'.,:;!?)\]])/).map((part, i) => (i % 2 ? link(part, part) : part));
+  const comment = ({ source, name, handle, url, text, published }) => {
+    const date = new Date(published).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+    const where = source === 'bluesky' ? 'Bluesky' : 'the Fediverse';
+    return element('article', { className: 'comment' },
+      element('p', { className: 'postmeta' }, element('strong', {}, name), ` ${handle} · `, link(url, `${date} on ${where}`)),
+      ...text.split(/\n{2,}/).map((p) => element('p', {}, ...linked(p))));
+  };
+
+  try {
+    const res = await fetch(section.dataset.comments);
+    const { comments } = await res.json();
+    if (comments.length > 0) section.prepend(element('h2', {}, 'Comments'), ...comments.map(comment));
+  } catch (e) {}
+</script>
 
 {% include "templates/_footer.html" %}
