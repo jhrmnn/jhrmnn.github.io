@@ -11,17 +11,21 @@
 //
 // The hourly cron trigger retries failed deliveries and re-runs the
 // (idempotent) sync in case a webhook was missed. Both also bring Bluesky up to
-// date (bluesky.ts). A second one collects the replies we like on
+// date (bluesky.ts). A second one checks the comments from
 // Bluesky; it's separate because each run has its own request limit.
+//
+// The Bluesky account's server (pds/) calls BlueskyLikes when the likes there
+// change. Only Workers of this Cloudflare account can.
 
-import { collectBluesky, comments } from './comments';
+import { WorkerEntrypoint } from 'cloudflare:workers';
+import { collectBluesky, comments, likesChanged } from './comments';
 import { prune } from './delivery';
 import { githubHook, runSync } from './github';
 import { inbox } from './inbox';
 import { repliesFeed, review } from './review';
 import { AS_CONTEXT, Env, apJson, getSelf } from './types';
 
-const COMMENTS_CRON = '*/10 * * * *'; // as in wrangler.toml
+const COMMENTS_CRON = '30 * * * *'; // as in wrangler.toml
 // The cron may take longer than what follows a webhook.
 const CRON_BUDGET_MS = 5 * 60 * 1000;
 
@@ -34,6 +38,12 @@ async function followers(env: Env): Promise<Response> {
 
 function methodNotAllowed(allow: string): Response {
   return new Response('Method Not Allowed', { status: 405, headers: { allow } });
+}
+
+export class BlueskyLikes extends WorkerEntrypoint<Env> {
+  async changed(): Promise<void> {
+    console.log(`likes: ${JSON.stringify(await likesChanged(this.env))}`);
+  }
 }
 
 export default {

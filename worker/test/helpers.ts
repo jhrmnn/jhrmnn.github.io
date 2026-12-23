@@ -119,6 +119,7 @@ export class World {
   bluesky = {
     posts: new Map<string, Json>(),
     links: new Map<string, Json>(),
+    likes: new Map<string, Json>(),
     profile: new Map<string, Json>(),
     calls: [] as string[],
     refuse: '',
@@ -193,10 +194,11 @@ export class World {
   }
 
   records(collection: string | null): Map<string, Json> {
-    const { posts, links, profile } = this.bluesky;
+    const { posts, links, likes, profile } = this.bluesky;
     const all: Record<string, Map<string, Json>> = {
       'app.bsky.feed.post': posts,
       'app.bsky.actor.link': links,
+      'app.bsky.feed.like': likes,
       'app.bsky.actor.profile': profile,
     };
     return all[collection ?? ''];
@@ -223,7 +225,7 @@ export class World {
     if (url.pathname.endsWith('getPostThread')) {
       const replies = repliesTo(url.searchParams.get('uri')!)
         .filter((r) => !r.leftOut)
-        .map(({ liked, ...post }) => ({ post, threadContext: liked ? { rootAuthorLike: 'at://like' } : {} }));
+        .map(({ liked, ...post }) => ({ post, threadContext: liked ? { rootAuthorLike: `at://${DID}/app.bsky.feed.like/${liked}` } : {} }));
       return Response.json({ thread: { replies: [...replies, { notFound: true }] } });
     }
     if (url.pathname.endsWith('getPosts')) {

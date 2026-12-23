@@ -165,6 +165,13 @@ async function list(env: Server, collection: string): Promise<Stored[]> {
   return found;
 }
 
+// The account's latest likes, newest first, and whether there are older ones.
+export async function recentLikes(env: Server): Promise<{ likes: Stored[]; more: boolean }> {
+  const query = new URLSearchParams({ repo: env.BLUESKY_DID, collection: 'app.bsky.feed.like', limit: '100' });
+  const page = await call(`${env.BLUESKY_PDS}/xrpc/com.atproto.repo.listRecords?${query}`);
+  return { likes: page.records, more: !!page.cursor };
+}
+
 export async function readAccount(env: Server): Promise<Account> {
   const [posts, links, profiles] = await Promise.all([POST, LINK, PROFILE].map((c) => list(env, c)));
   return { posts: posts.filter((p) => p.value[NOTE_URL]), links, profile: profiles[0] };

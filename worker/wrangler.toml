@@ -23,9 +23,9 @@ migrations_dir = "migrations"
 
 [triggers]
 # Retries and catch-up only: new posts go out as soon as GitHub reports the
-# deploy (the /hooks/github webhook). The second collects the replies liked on Bluesky
+# deploy (the /hooks/github webhook). The second checks the comments from Bluesky
 # (COMMENTS_CRON in index.ts).
-crons = ["0 * * * *", "*/10 * * * *"]
+crons = ["0 * * * *", "30 * * * *"]
 
 [vars]
 # The account the notes are posted to, and its server (pds/).

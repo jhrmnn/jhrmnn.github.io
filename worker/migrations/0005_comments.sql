@@ -12,7 +12,7 @@ CREATE TABLE comments (
   text TEXT NOT NULL,       -- plain text, never HTML
   published INTEGER NOT NULL,
   inbox TEXT,               -- where to send a Like (Fediverse only)
-  like_id TEXT,             -- the Like we sent, which an Undo has to name
+  like_id TEXT,             -- our like: the one we sent, or its at:// URI
   shown INTEGER NOT NULL,   -- 0 with a like_id: edited since we liked it
   changed_at INTEGER NOT NULL -- when this version arrived; a like names it
 );

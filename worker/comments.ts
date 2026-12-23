@@ -3,8 +3,10 @@
 //
 //   Fediverse   replies arrive in the inbox (inbox.ts) and are kept. @janh has no
 //               app to like them with, so that's done on /review (review.ts)
-//   Bluesky     liked in the app, as @jan.hrmnn.net. Every ten minutes, its public
-//               API is asked which ones (collectBluesky); only those are kept
+//   Bluesky     liked in the app, as @jan.hrmnn.net, and only those are kept. The
+//               account's own server (pds/) says when the likes changed
+//               (likesChanged). An hourly look at the threads (collectBluesky)
+//               finds deleted replies, and whatever was missed
 //
 // Only public, direct replies to a note count; replies to replies are ignored.
 // Nothing is passed on from one network to the other.
@@ -12,7 +14,7 @@
 // What's stored is plain text, and what's shown is exactly what was liked: after
 // an edit, a reply is hidden until confirmed, and a changed name is ignored.
 
-import { appview, recordKey, shownPosts } from './bluesky';
+import { appview, recentLikes, recordKey, shownPosts } from './bluesky';
 import { AS_PUBLIC, Env, Json, idOf, readAsset } from './types';
 
 const MAX_HTML = 20_000;
@@ -30,6 +32,7 @@ export interface Comment {
   text: string;
   published: number;
   inbox?: string; // the author's, on the Fediverse: where a Like goes
+  like?: string; // our like of it, on Bluesky
 }
 
 // ------------------------------------------------------------------- storing
@@ -39,12 +42,12 @@ function clean(text: string, max: number): string {
   return t.length > max ? `${t.slice(0, max).toWellFormed()}…` : t.toWellFormed();
 }
 
-const COLUMNS = 'id, source, note, author, name, handle, url, text, published, inbox, shown, changed_at';
+const COLUMNS = 'id, source, note, author, name, handle, url, text, published, inbox, like_id, shown, changed_at';
 
 function values(c: Comment, now: number): (string | number | null)[] {
   return [
     c.id, c.source, c.note, c.author, clean(c.name, MAX_NAME) || c.handle, clean(c.handle, MAX_NAME),
-    c.url, c.text, Math.min(c.published || now, now), c.inbox ?? null, c.source === 'bluesky' ? 1 : 0, now,
+    c.url, c.text, Math.min(c.published || now, now), c.inbox ?? null, c.like ?? null, c.source === 'bluesky' ? 1 : 0, now,
   ];
 }
 
@@ -138,9 +141,9 @@ export async function receiveReply(env: Env, object: unknown, signer: string, ac
     inbox: actor.inbox,
   }, Date.now());
   await env.DB.prepare(
-    `INSERT INTO comments (${COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+    `INSERT INTO comments (${COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
      ON CONFLICT (id) DO UPDATE SET
-       name = ?5, handle = ?6, url = ?7, text = ?8, inbox = ?10, shown = 0, changed_at = ?12
+       name = ?5, handle = ?6, url = ?7, text = ?8, inbox = ?10, shown = 0, changed_at = ?13
      WHERE author = ?4 AND text <> ?8`,
   ).bind(...comment).run();
   console.log(`comments: ${reply.id} on ${note.url}`);
@@ -174,62 +177,105 @@ export function blueskyText(record: Json): string {
   return out + text(at);
 }
 
-// Keep the replies to the mirrored posts that we like, and drop the ones that
-// were deleted there or that we no longer like. The account wrote the post at the
-// root of the thread, so Bluesky marks what it liked with `rootAuthorLike`.
-export async function collectBluesky(env: Env): Promise<{ added: number; dropped: number }> {
+// The pages of the notes, by the URI of their post.
+async function mirroredNotes(env: Env): Promise<Map<string, string>> {
   const feed = await readAsset(env, '/feed.json');
   if (!Array.isArray(feed?.items)) throw new Error('/feed.json not deployed');
-  const pageOf = new Map<string, string>();
-  for (const r of feed.items) pageOf.set(`at://${env.BLUESKY_DID}/app.bsky.feed.post/${await recordKey(r)}`, r.url);
+  const pages = new Map<string, string>();
+  for (const r of feed.items) pages.set(`at://${env.BLUESKY_DID}/app.bsky.feed.post/${await recordKey(r)}`, r.url);
+  return pages;
+}
 
-  const { results } = await env.DB.prepare("SELECT id FROM comments WHERE source = 'bluesky'").all<{ id: string }>();
-  const kept = new Set(results.map((r) => r.id));
+// The comment that a liked post makes, if it's a reply to a note that may be shown.
+function toComment(post: Json, like: string, pages: Map<string, string>): Comment | undefined {
+  const note = pages.get(post.record.reply?.parent?.uri);
+  const text = clean(blueskyText(post.record), MAX_TEXT);
+  if (!note || !text || !mayShow(post)) return undefined;
+  return {
+    id: post.uri,
+    source: 'bluesky',
+    note,
+    author: post.author.did,
+    name: post.author.displayName ?? '',
+    handle: `@${post.author.handle}`,
+    url: `https://bsky.app/profile/${post.author.did}/post/${post.uri.split('/').pop()}`,
+    text,
+    published: Date.parse(post.record.createdAt),
+    like,
+  };
+}
+
+async function keptFromBluesky(env: Env): Promise<Map<string, string>> {
+  const { results } = await env.DB.prepare("SELECT id, like_id FROM comments WHERE source = 'bluesky'")
+    .all<{ id: string; like_id: string }>();
+  return new Map(results.map((r) => [r.id, r.like_id]));
+}
+
+export interface LikesReport {
+  added: number;
+  dropped: number;
+}
+
+async function apply(env: Env, added: Comment[], dropped: string[]): Promise<LikesReport> {
   const now = Date.now();
-  const statements: D1PreparedStatement[] = [];
-  const inThread = new Map<string, boolean>(); // whether to show it, by URI
-  const report = { added: 0, dropped: 0 };
+  const statements = [
+    ...added.map((c) => {
+      const row = values(c, now);
+      return env.DB.prepare(`INSERT OR IGNORE INTO comments (${COLUMNS}) VALUES (${row.map(() => '?').join(', ')})`).bind(...row);
+    }),
+    ...dropped.map((id) => env.DB.prepare('DELETE FROM comments WHERE id = ?1').bind(id)),
+  ];
+  if (statements.length > 0) await env.DB.batch(statements);
+  return { added: added.length, dropped: dropped.length };
+}
 
-  const replied = [...(await shownPosts([...pageOf.keys()])).values()].filter((p) => p.replyCount > 0);
+// The account liked or unliked something: compare its latest likes, as its own
+// server has them, with the comments. Bluesky's public API is only asked for the
+// replies themselves, since it learns of the like a little later.
+export async function likesChanged(env: Env): Promise<LikesReport> {
+  const [pages, kept, { likes, more }] = await Promise.all([mirroredNotes(env), keptFromBluesky(env), recentLikes(env)]);
+  const likeOf = new Map(likes.map((l) => [l.value.subject.uri as string, l.uri]));
+
+  const posts = await shownPosts([...likeOf.keys()].filter((uri) => !kept.has(uri)));
+  const added = [...posts.values()].flatMap((p) => toComment(p, likeOf.get(p.uri)!, pages) ?? []);
+  // A like that's older than these may still be there (URIs sort by date), which
+  // the hourly run finds out.
+  const oldest = more ? likes.at(-1)!.uri : '';
+  const dropped = [...kept].filter(([uri, like]) => !likeOf.has(uri) && like >= oldest).map(([uri]) => uri);
+  return apply(env, added, dropped);
+}
+
+// Go through the replies to all notes: keep those we like, and drop those that
+// were deleted or that we no longer like. The account wrote the post at the root
+// of the thread, so Bluesky marks what it liked with `rootAuthorLike`.
+export async function collectBluesky(env: Env): Promise<LikesReport> {
+  const [pages, kept] = await Promise.all([mirroredNotes(env), keptFromBluesky(env)]);
+  const inThread = new Map<string, Comment | undefined>(); // by URI, if to be shown
+
+  const replied = [...(await shownPosts([...pages.keys()])).values()].filter((p) => p.replyCount > 0);
   if (replied.length > MAX_THREADS) console.log(`comments: only checking ${MAX_THREADS} of ${replied.length} threads`);
   for (const { uri } of replied.slice(0, MAX_THREADS)) {
     const { thread } = await appview('app.bsky.feed.getPostThread', { uri, depth: '1', parentHeight: '0' });
     for (const { post, threadContext } of thread.replies ?? []) {
       // Blocked and deleted replies come without a post.
-      if (!post || post.record.reply?.parent?.uri !== uri) continue;
-      const text = clean(blueskyText(post.record), MAX_TEXT);
-      const show = !!threadContext?.rootAuthorLike && mayShow(post) && !!text;
-      inThread.set(post.uri, show);
-      if (!show || kept.has(post.uri)) continue;
-      const comment = values({
-        id: post.uri,
-        source: 'bluesky',
-        note: pageOf.get(uri)!,
-        author: post.author.did,
-        name: post.author.displayName ?? '',
-        handle: `@${post.author.handle}`,
-        url: `https://bsky.app/profile/${post.author.did}/post/${post.uri.split('/').pop()}`,
-        text,
-        published: Date.parse(post.record.createdAt),
-      }, now);
-      statements.push(
-        env.DB.prepare(`INSERT OR IGNORE INTO comments (${COLUMNS}) VALUES (${comment.map(() => '?').join(', ')})`).bind(...comment),
-      );
-      report.added++;
+      if (!post) continue;
+      const like = threadContext?.rootAuthorLike;
+      inThread.set(post.uri, like && toComment(post, like, pages));
     }
   }
 
   // A thread can leave out a reply for other reasons, so ask for it by name
   // before taking it as deleted.
-  const there = await shownPosts([...kept].filter((id) => !inThread.has(id)));
-  for (const id of kept) {
+  const there = await shownPosts([...kept.keys()].filter((id) => !inThread.has(id)));
+  const stays = (id: string) => {
     const post = there.get(id);
-    if (inThread.get(id) ?? (post && mayShow(post))) continue;
-    statements.push(env.DB.prepare('DELETE FROM comments WHERE id = ?1').bind(id));
-    report.dropped++;
-  }
-  if (statements.length > 0) await env.DB.batch(statements);
-  return report;
+    return inThread.has(id) ? !!inThread.get(id) : !!post && mayShow(post);
+  };
+  return apply(
+    env,
+    [...inThread.values()].filter((c) => c !== undefined).filter((c) => !kept.has(c.id)),
+    [...kept.keys()].filter((id) => !stays(id)),
+  );
 }
 
 // ------------------------------------------------------------------- showing

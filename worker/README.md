@@ -160,8 +160,10 @@ Fediverse server; each note's page links to both. **Liking a reply there shows i
 on the page**, as plain text with a link to the original. Unliking it takes it
 down.
 
-- **Bluesky**: like the reply in the app, as `@jan.hrmnn.net`. The Worker asks
-  Bluesky's public API every ten minutes.
+- **Bluesky**: like the reply in the app, as `@jan.hrmnn.net`. The like is stored
+  on the account's own server (`pds/`), which tells this Worker right away. This
+  Worker also goes through the replies once an hour, to find deleted ones and
+  whatever it missed.
 - **Fediverse**: `@janh` has no app, so <https://ap.hrmnn.net/review>, behind a
   Cloudflare Access sign-in, lists the replies with a button that sends their
   author a real Like. It also links a private RSS feed of new replies. A like
@@ -176,8 +178,10 @@ down.
 - **Showing**: a script on the note's page fetches
   `ap.hrmnn.net/janh/comments/<note>`, so there's no build involved.
 
-Bluesky needs no setup. For the Fediverse, add the sign-in; until then the page is
-closed, and replies wait.
+For Bluesky, run the **Deploy PDS** workflow once (`pds/README.md`), after this Worker
+is deployed. Until then, likes there take up to an hour.
+
+For the Fediverse, add the sign-in; until then the page is closed, and replies wait.
 
 1. Cloudflare dashboard → Zero Trust → Access controls → Applications → create a
    *self-hosted* application with the public hostname `ap.hrmnn.net` and the

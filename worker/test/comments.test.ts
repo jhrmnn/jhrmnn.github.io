@@ -1,9 +1,9 @@
 import { createExecutionContext, createScheduledController, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordKey } from '../bluesky';
-import { blueskyText, collectBluesky, htmlToText } from '../comments';
+import { blueskyText, collectBluesky, htmlToText, likesChanged } from '../comments';
 import { deliverDue } from '../delivery';
-import worker from '../index';
+import worker, { BlueskyLikes } from '../index';
 import { bytesToB64 } from '../keys';
 import type { Json } from '../types';
 import {
@@ -259,16 +259,16 @@ describe('replies from Bluesky', () => {
     const key = await recordKey(NOTE.record);
     uri = `at://${DID}/app.bsky.feed.post/${key}`;
     world.bluesky.posts.set(key, { text: 'First' });
-    world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri, { liked: true }));
+    world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri, { liked: '3k1' }));
   });
 
   it('are collected by their own cron if liked, without replies to replies', async () => {
     const nested = `at://${BOB}/app.bsky.feed.post/r2`;
     const other = `at://${BOB}/app.bsky.feed.post/r3`;
-    world.replies.set(nested, bskyReply(nested, REPLY_URI, { liked: true }));
+    world.replies.set(nested, bskyReply(nested, REPLY_URI, { liked: '3k1' }));
     world.replies.set(other, bskyReply(other, uri));
     const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController({ cron: '*/10 * * * *' }), world.env, ctx);
+    await worker.scheduled(createScheduledController({ cron: '30 * * * *' }), world.env, ctx);
     await waitOnExecutionContext(ctx);
     expect(await stored()).toEqual([{ id: REPLY_URI, shown: 1 }]);
     expect(await collectBluesky(world.env)).toEqual({ added: 0, dropped: 0 });
@@ -280,6 +280,46 @@ describe('replies from Bluesky', () => {
       text: 'Hi',
       published: '2026-12-02T10:00:00.000Z',
     }]);
+  });
+
+  describe('when the account’s server says the likes changed', () => {
+    const likeOf = (subject: string) => ({ subject: { uri: subject, cid: 'x' } });
+    const changed = () => likesChanged(world.env);
+
+    // Bluesky itself doesn't know of the like yet.
+    beforeEach(() => world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri)));
+
+    it('are shown and hidden right away', async () => {
+      world.bluesky.likes.set('3k5', likeOf(REPLY_URI));
+      expect(await changed()).toEqual({ added: 1, dropped: 0 });
+      expect(await shown()).toHaveLength(1);
+      expect(await changed()).toEqual({ added: 0, dropped: 0 });
+      world.bluesky.likes.delete('3k5');
+      expect(await changed()).toEqual({ added: 0, dropped: 1 });
+      expect(await shown()).toEqual([]);
+    });
+
+    it('are told apart from everything else that gets liked', async () => {
+      const elsewhere = `at://${BOB}/app.bsky.feed.post/r9`;
+      const nested = `at://${BOB}/app.bsky.feed.post/r2`;
+      world.replies.set(elsewhere, bskyReply(elsewhere, 'at://did:plc:carol/app.bsky.feed.post/p'));
+      world.replies.set(nested, bskyReply(nested, REPLY_URI));
+      world.bluesky.likes.set('3k5', likeOf(elsewhere));
+      world.bluesky.likes.set('3k6', likeOf(nested));
+      expect(await changed()).toEqual({ added: 0, dropped: 0 });
+    });
+
+    it('stay if the like is just older than the ones looked at', async () => {
+      world.bluesky.likes.set('3k5', likeOf(REPLY_URI));
+      await changed();
+      for (const key of ['3k6', '3k7']) world.bluesky.likes.set(key, likeOf(`at://${BOB}/app.bsky.feed.post/${key}`));
+      expect(await changed()).toEqual({ added: 0, dropped: 0 }); // the test server has two to a page
+    });
+
+    it('is something only that server can say', () => {
+      // An entrypoint for other Workers of the account, without an address of its own.
+      expect(BlueskyLikes.prototype).not.toHaveProperty('fetch');
+    });
   });
 
   it('go when no longer liked', async () => {
@@ -298,7 +338,7 @@ describe('replies from Bluesky', () => {
 
   it('go when deleted there, but not when merely left out of the thread', async () => {
     await collectBluesky(world.env);
-    world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri, { liked: true, leftOut: true }));
+    world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri, { liked: '3k1', leftOut: true }));
     expect(await collectBluesky(world.env)).toEqual({ added: 0, dropped: 0 });
     world.replies.delete(REPLY_URI);
     expect(await collectBluesky(world.env)).toEqual({ added: 0, dropped: 1 });
