@@ -123,6 +123,19 @@ links:
   cycling: [Strava]
   books: [Goodreads]
   chess: [Lichess]
+# The profile of the personal accounts the notes are posted to: @janh@hrmnn.net
+# on the Fediverse and @jan.hrmnn.net on Bluesky (see personal.py). Edit it here,
+# not in the Bluesky app, where changes are overwritten within the hour.
+personal:
+  name: Jan Hermann
+  pronouns: he/him
+  picture: profile-pic-web.png  # in assets/
+  links: [https://hrmnn.net/notes/]
+  # WORKHANDLE is replaced with the network's entry in `work_handles`.
+  bio: "Personal notes and thoughts 🚲☕️♟️ Work: WORKHANDLE"
+  work_handles:
+    fediverse: "@jhrmnn@mastodon.social"
+    bluesky: "@hrmnn.net"
 education:
 - university: Humboldt University of Berlin
   degrees:

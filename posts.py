@@ -27,7 +27,8 @@ import yaml
 from markupsafe import Markup
 
 import activitypub
-from common import strip_html
+from common import load_ctx, strip_html
+from personal import Profile
 from render import finalize_doc, make_env, md_to_html
 
 BASE_URL = 'https://hrmnn.net'
@@ -125,15 +126,16 @@ def extract_leading_title(body):
     return title, '\n'.join(lines[i + 1:])
 
 
-# `pinned` is what `fediverse_pinned` was called at first, so it's in the history.
-FEDIVERSE_META = {'fediverse_pinned', 'fediverse_version', 'pinned'}
+# Metadata that isn't part of the post itself. `pinned` was called
+# `fediverse_pinned` for a while, so that's in the history.
+ACCOUNT_META = {'pinned', 'fediverse_pinned', 'fediverse_version'}
 
 
 def split_front_matter(text):
     """A post file's metadata and body. The optional YAML front matter takes
-    `title`, and for the Fediverse (activitypub.py) `fediverse_pinned: true` to pin
-    the post to the profile and `fediverse_version: 2` (3, ...) to delete it there
-    and send it anew."""
+    `title`, `pinned: true` to pin the post to the profile on the Fediverse and
+    Bluesky (which shows only the newest one), and `fediverse_version: 2` (3, ...)
+    to delete it on the Fediverse and send it anew."""
     if not text.startswith('---\n'):
         return {}, text
     _, front_matter, body = text.split('---\n', 2)
@@ -165,7 +167,7 @@ def git_dates(path):
     ISO-8601 strings, or (None, None) if the file isn't tracked yet (e.g. a
     brand-new post in local dev, or git history unavailable). The last date
     drives dt-updated, which surfaces the visible "updated …" badge on an edited
-    post. Changing only its Fediverse metadata isn't an edit. Needs full history at
+    post. Changing only ACCOUNT_META isn't an edit. Needs full history at
     render time (CI checks out with fetch-depth: 0) and git present in the render
     image — without git, checkout falls back to a REST tarball with no .git and
     every post would silently lose its timestamps."""
@@ -179,7 +181,7 @@ def git_dates(path):
         if text is None:
             return None
         meta, body = split_front_matter(text)
-        return {k: v for k, v in meta.items() if k not in FEDIVERSE_META}, body.strip()
+        return {k: v for k, v in meta.items() if k not in ACCOUNT_META}, body.strip()
 
     contents = [content(commit) for commit, _ in commits] if len(commits) > 1 else []
     edited = next((date for (_, date), new, old in zip(commits, contents, contents[1:]) if new != old), None)
@@ -233,7 +235,7 @@ def parse_post(path):
         published,
         updated,
         activitypub.note_id(path.stem, version),
-        meta.get('fediverse_pinned', False),
+        meta.get('pinned', False),
     )
 
 
@@ -358,8 +360,8 @@ def render_to(env, template_name, ctx, dest):
 def main(argv):
     p = argparse.ArgumentParser()
     p.add_argument('posts_dir', type=Path)
-    # The static context files are accepted (so the Makefile can pass $(CTX))
-    # but unused: blog pages only need constant author info.
+    # The static context files, for the accounts' profile (personal.py). The
+    # blog pages only need constant author info.
     p.add_argument('ctx', nargs='*', type=Path)
     p.add_argument('--generated')
     p.add_argument('-o', dest='outdir', type=Path, required=True)
@@ -410,7 +412,7 @@ def main(argv):
         a.outdir / 'notes' / 'index.html',
     )
 
-    activitypub.write_all(records, a.outdir, a.ap_out, a.outdir / 'notes' / 'feed.json')
+    activitypub.write_all(records, Profile(load_ctx(a.ctx)['personal']), a.outdir, a.ap_out, a.outdir / 'notes' / 'feed.json')
     (a.outdir / '_headers').write_text(FEED_HEADERS + activitypub.SITE_HEADERS)
     print(f'rendered {len(posts)} post(s) + blog index + feeds + ActivityPub', file=sys.stderr)
 

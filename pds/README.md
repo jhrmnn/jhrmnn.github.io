@@ -42,8 +42,8 @@ Needs a browser, and a terminal for one command.
    remaining secrets, deploys, waits until the server responds, and announces it
    to Bluesky.
 6. On [bsky.app](https://bsky.app), sign in with the hosting provider set to
-   *Custom*, `https://jan.hrmnn.net`. Set the name, bio and avatar
-   (`assets/profile-pic-web.png`).
+   *Custom*, `https://jan.hrmnn.net`. The profile and the notes are filled in by the
+   other Worker (`worker/README.md`, "Bluesky").
 7. Delete both `PDS_` secrets from GitHub. Cloudflare has the key and a hash of
    the password, and later runs don't need them.
 

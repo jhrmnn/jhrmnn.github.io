@@ -32,10 +32,11 @@ POSTS = $(wildcard posts/*.md)
 # post or shared template/script changes.
 notes: $(OUTDIR)/notes/index.html
 
-$(OUTDIR)/notes/index.html: posts.py activitypub.py render.py common.py $(POSTS) \
+$(OUTDIR)/notes/index.html: posts.py activitypub.py personal.py render.py common.py $(POSTS) \
 		templates/post.html.in templates/blog.html.in \
 		templates/_head.html templates/_footer.html \
-		styles.css $(BLDDIR)/favicon.png.b64 $(wildcard ap_public.pem) $(CTX) | $(OUTDIR)
+		styles.css $(BLDDIR)/favicon.png.b64 $(wildcard ap_public.pem) \
+		assets/profile-pic-web.png $(CTX) | $(OUTDIR)
 	./posts.py posts $(CTX) $(FLAGS) -o $(OUTDIR) --ap-out $(APDIR)
 
 # Refresh the data by crawling live sources; run on schedule/dispatch and on
