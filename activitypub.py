@@ -78,9 +78,12 @@ AP_HEADERS = WEBFINGER_HEADERS + ''.join(
 AP_REDIRECTS = f'/ {BASE_URL}/notes/ 302\n'
 
 
-def note_id(segment):
-    """The id (and URL) of a post's Note."""
-    return f'{ACCOUNT_URL}/notes/{segment}'
+def note_id(segment, version=1):
+    """The id (and URL) of a post's Note. A Note that was deleted can't come back
+    under the same id, since servers remember it. A higher `version`
+    (`fediverse_version` in the front matter) gives it a new one, so the old Note
+    is deleted everywhere and the post is sent afresh."""
+    return f'{ACCOUNT_URL}/notes/{segment}' + (f'-v{version}' if version > 1 else '')
 
 
 def note(record):

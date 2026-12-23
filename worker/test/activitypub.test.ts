@@ -217,6 +217,17 @@ describe('sync', () => {
     expect(await sync(world.env)).toEqual({ create: 1, update: 0, delete: 0 });
   });
 
+  it('replaces the Note of a post with a new version', async () => {
+    const v2 = post('2026-12-01-first', '<p>First', { version: 2 });
+    expect(v2.note.id).toBe(`${post1.note.id}-v2`);
+    world.setPosts([v2]);
+    expect(await sync(world.env)).toEqual({ create: 1, update: 0, delete: 1 });
+    expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
+    await deliverDue(world.env);
+    const got = world.sent.filter((s) => s.url === REMOTE_SHARED_INBOX).map((s) => [s.body.type, s.body.object.id]);
+    expect(got).toEqual([['Delete', post1.note.id], ['Create', v2.note.id]]);
+  });
+
   it('sends a profile change as an Update of the actor', async () => {
     world.site.set(ACTOR_PATH, selfActor(selfKeys.publicPem, { summary: '<p>New bio' }));
     expect(await sync(world.env)).toEqual({ create: 0, update: 1, delete: 0 });
@@ -279,6 +290,21 @@ describe("a new follower's server", () => {
     expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
   });
 
+  it('gets the posts one at a time, oldest first, and the profile last', async () => {
+    world.setPosts([
+      post('c', '<p>C', { published: '2026-03-01T00:00:00+01:00' }),
+      post('a', '<p>A', { published: '2024-01-01T00:00:00+01:00' }),
+      post('b', '<p>B', { published: '2025-02-01T00:00:00+01:00', updated: '2025-02-02T00:00:00+01:00' }),
+    ]);
+    await world.env.DB.prepare('DELETE FROM followers').run();
+    await addFollower(DAVE, NEW_INBOX);
+    await sync(world.env);
+    await deliverDue(world.env);
+    const got = world.sent.map((s) => `${s.body.type} ${s.body.object.id.split('/').pop()}`);
+    expect(got.filter((g) => !g.startsWith('Delete'))).toEqual(['Create a', 'Create b', 'Update b', 'Create c', 'Update actor']);
+    expect(got.slice(0, 3).every((g) => g.startsWith('Delete'))).toBe(true);
+  });
+
   it('gets nothing more when another one there follows', async () => {
     await addFollower('https://remote.example/users/bob', REMOTE_SHARED_INBOX);
     expect(await sync(world.env)).toEqual({ create: 0, update: 0, delete: 0 });
@@ -324,8 +350,8 @@ describe('a server followed since before the `sent` table (migration 0003)', () 
     const old = post('2024-12-30-old', '<p>Old');
     world.setPosts([old]);
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
-    await world.env.DB.prepare(`INSERT INTO published VALUES ('activitypub', ?1, ?2, 'x', 0, 0)`)
-      .bind(old.record.id, old.note.id).run();
+    await world.env.DB.prepare(`INSERT INTO published VALUES ('activitypub', ?1, 'x', 0, 0)`)
+      .bind(old.note.id).run();
     expect(await sync(world.env)).toEqual({ create: 1, update: 1, delete: 0 });
   });
 });
@@ -365,6 +391,32 @@ describe('delivery', () => {
     expect(await rows('SELECT * FROM deliveries')).toEqual([]);
   });
 
+  it('pauses after a new post, and leaves what does not fit to the next run', async () => {
+    world.setPosts(['a', 'b', 'c'].map((s, i) => post(s, `<p>${s}`, { published: `2026-12-0${i + 1}T10:00:00+01:00` })));
+    await sync(world.env); // these, and the post before is created and deleted
+    const times: number[] = [];
+    world.inboxStatus = () => (times.push(Date.now()), 202);
+    world.env.CREATE_GAP_MS = '200';
+    expect(await deliverDue(world.env, 300)).toEqual({ sent: 3, retrying: 0, dropped: 0 });
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(195);
+    expect(await rows('SELECT attempts FROM deliveries')).toEqual([{ attempts: 0 }, { attempts: 0 }]);
+    expect(await deliverDue(world.env)).toEqual({ sent: 2, retrying: 0, dropped: 0 });
+    expect(times[4] - times[3]).toBeGreaterThanOrEqual(195);
+    expect(world.sent.slice(2).map((s) => s.body.object.id.slice(-1))).toEqual(['a', 'b', 'c']);
+  });
+
+  it('does not try an unreachable server again for every delivery', async () => {
+    world.setPosts([post('a', '<p>a'), post('b', '<p>b')]);
+    await sync(world.env);
+    let tries = 0;
+    world.inboxStatus = () => {
+      tries++;
+      throw new Error('timed out');
+    };
+    expect(await deliverDue(world.env)).toEqual({ sent: 0, retrying: 4, dropped: 0 });
+    expect(tries).toBe(1);
+  });
+
   it('drops a gone inbox and its followers', async () => {
     world.inboxStatus = () => 410;
     expect(await deliverDue(world.env)).toEqual({ sent: 0, retrying: 0, dropped: 1 });
@@ -391,7 +443,7 @@ describe('retiring the old account (migration 0002)', () => {
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
     await addFollower('https://remote.example/users/bob', REMOTE_SHARED_INBOX);
     await world.env.DB.batch([
-      world.env.DB.prepare(`INSERT INTO published VALUES ('activitypub', ?1, ?1, 'x', 0, 0)`).bind(OLD),
+      world.env.DB.prepare(`INSERT INTO published VALUES ('activitypub', ?1, 'x', 0, 0)`).bind(OLD),
       world.env.DB.prepare(`INSERT INTO meta VALUES ('baseline:activitypub', 'x')`),
     ]);
     const migration = testEnv.TEST_MIGRATIONS.find((m) => m.name.startsWith('0002'))!;

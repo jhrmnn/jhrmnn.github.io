@@ -83,7 +83,8 @@ messages:
   posts, with their original dates (Mastodon keeps old ones out of home
   timelines). It ignores those it already has, so it also gets an `Update` of
   every edited post and a `Delete` of every removed one, in case it has outdated
-  copies. This waits until the server has our `Accept`, since Mastodon drops posts
+  copies. Mastodon sorts a profile by when posts arrived, so they go out one at a
+  time, oldest first. This waits until the server has our `Accept`, since Mastodon drops posts
   from accounts nobody there follows.
 - **Mirroring to Bluesky** (`bluesky.ts`), see below.
 
@@ -270,8 +271,12 @@ npx wrangler dev                        # the static site
 
 - On a server where nobody follows the account, only the pinned posts show up.
   Mastodon doesn't read the outbox.
-- A deleted post can't come back under the same filename: Mastodon remembers the
-  Note's id and refuses it. Renaming a post deletes it and publishes a new one.
+- A deleted Note can't come back: Mastodon remembers its id and refuses it. To
+  delete a post there and send it afresh, set `fediverse_version: 2` (then 3, ...)
+  in its front matter. That gives its Note a new id, ending in `-v2`; the page's URL stays.
+  Likes and replies are lost. Edits don't need this, they're sent as an `Update`.
+- A pinned post can be out of order on a server that looked up the profile before
+  anyone there followed, since it already has that one.
 - A delivery that fails for 2.5 days is given up, and that server isn't sent it
   again.
 - Replies, likes and boosts aren't stored or shown on the site.

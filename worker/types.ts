@@ -11,6 +11,8 @@ export interface Env {
   // Optional: how many deliveries one run may send. The default stays under the
   // Workers Free limit of 50 outbound requests per invocation.
   DELIVERY_BATCH?: string;
+  // Optional, for the tests: see CREATE_GAP_MS in delivery.ts.
+  CREATE_GAP_MS?: string;
 }
 
 export const AS_CONTEXT = 'https://www.w3.org/ns/activitystreams';

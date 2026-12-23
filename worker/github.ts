@@ -25,17 +25,18 @@ export async function verifyGitHubSignature(secret: string, body: string, header
   return crypto.subtle.verify('HMAC', key, mac, enc.encode(body));
 }
 
-export async function runSync(env: Env): Promise<void> {
+export async function runSync(env: Env, budget?: number): Promise<void> {
   const report = await sync(env);
   console.log(`sync: ${JSON.stringify(report)}`);
-  const sent = await deliverDue(env);
-  console.log(`deliver: ${JSON.stringify(sent)}`);
-  // Last and on its own, so trouble there never holds up the Fediverse.
-  try {
-    console.log(`bluesky: ${JSON.stringify(await syncBluesky(env))}`);
-  } catch (e) {
-    console.log(`bluesky: ${(e as Error).message}`);
-  }
+  // At the same time, since delivering can take a while. Trouble with Bluesky
+  // never holds up the Fediverse.
+  await Promise.all([
+    deliverDue(env, budget).then((sent) => console.log(`deliver: ${JSON.stringify(sent)}`)),
+    syncBluesky(env).then(
+      (done) => console.log(`bluesky: ${JSON.stringify(done)}`),
+      (e) => console.log(`bluesky: ${(e as Error).message}`),
+    ),
+  ]);
 }
 
 export async function githubHook(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

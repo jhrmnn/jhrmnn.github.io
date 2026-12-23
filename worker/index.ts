@@ -15,6 +15,9 @@ import { githubHook, runSync } from './github';
 import { inbox } from './inbox';
 import { AS_CONTEXT, Env, apJson, getSelf } from './types';
 
+// The cron may take longer than what follows a webhook.
+const CRON_BUDGET_MS = 5 * 60 * 1000;
+
 async function followers(env: Env): Promise<Response> {
   const self = await getSelf(env);
   const row = await env.DB.prepare('SELECT count(*) AS n FROM followers').first<{ n: number }>();
@@ -48,7 +51,7 @@ export default {
   async scheduled(_controller, env, ctx): Promise<void> {
     ctx.waitUntil(
       (async () => {
-        await runSync(env);
+        await runSync(env, CRON_BUDGET_MS);
         await prune(env);
       })(),
     );
