@@ -39,6 +39,7 @@ TRAILING_BREAKS_RE = re.compile(r'(?:<br>)+$')
 BLOCK_START_RE = re.compile(r'<(?:p|h\d|blockquote|ul|ol)\b[^>]*>')
 FEED_URL = f'{BASE_URL}/notes/feed.json'
 RSS_URL = f'{BASE_URL}/notes/feed.xml'
+BLUESKY_HANDLE = 'jan.hrmnn.net'  # the notes are posted there too (worker/bluesky.ts)
 ATOM_NS = 'http://www.w3.org/2005/Atom'
 AUTHOR = {'name': 'Jan Hermann', 'url': BASE_URL, 'avatar': f'{BASE_URL}/profile-pic-web.png'}
 FEED_HEADERS = """\
@@ -256,8 +257,8 @@ def html_to_text(content_html):
 def post_record(canonical, title, content_html, published, updated, note_url):
     """A post as a protocol-neutral record, written to notes/<segment>/post.json
     and collected in notes/feed.json. Every published form derives from it: the
-    page, the ActivityPub Note (activitypub.py), and any later channel such as
-    Bluesky. The Worker announces changes by comparing these records.
+    page, the ActivityPub Note (activitypub.py), and the Bluesky post
+    (worker/bluesky.ts). The Worker announces changes by comparing these records.
 
     Shaped as a JSON Feed 1.1 item (https://jsonfeed.org/version/1.1), so the
     collection doubles as a feed for readers. What only one channel needs goes
@@ -375,6 +376,7 @@ def main(argv):
             'posts': posts,
             'settings': settings,
             'fediverse': {'handle': activitypub.HANDLE, 'actor': activitypub.ACTOR_URL},
+            'bluesky': BLUESKY_HANDLE,
         },
         a.outdir / 'notes' / 'index.html',
     )

@@ -26,9 +26,15 @@ migrations_dir = "migrations"
 # deploy (the /hooks/github webhook).
 crons = ["0 * * * *"]
 
+[vars]
+# The account the notes are posted to, and its server (pds/).
+BLUESKY_HANDLE = "jan.hrmnn.net"
+BLUESKY_PDS = "https://jan.hrmnn.net"
+
 [observability]
 enabled = true
 
 # Secrets (set in the dashboard, never here):
 #   AP_PRIVATE_KEY          PKCS#8 PEM of the key whose public half is ap_public.pem
 #   GITHUB_WEBHOOK_SECRET   the secret of the repository's deployment_status webhook
+#   BLUESKY_APP_PASSWORD    an app password of the Bluesky account; without it, no posting there

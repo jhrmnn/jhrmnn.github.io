@@ -21,7 +21,7 @@
       <form id="follow" data-actor="{{ fediverse.actor }}">
         <p>Follow <code>{{ fediverse.handle }}</code> from Mastodon or any other Fediverse server by searching for it there<span id="follow-box" hidden>, or open it on your server: <input name="server" aria-label="Your server" placeholder="mastodon.social" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url"> <button>Follow</button></span>
       </form>
-      <p>Or subscribe via <a href="/notes/feed.xml">RSS</a>.
+      <p>Or follow <a href="https://bsky.app/profile/{{ bluesky }}"><code>@{{ bluesky }}</code></a> on Bluesky, or subscribe via <a href="/notes/feed.xml">RSS</a>.
     </aside>
     <a class="p-author h-card u-author" href="/" hidden>Jan Hermann</a>
     {% for post in posts %}

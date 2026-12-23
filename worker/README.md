@@ -77,8 +77,9 @@ messages:
   channel (`activitypub`), each record's id, a hash of the version announced,
   and the Note's id. That's enough to spot a change and to name a deleted post's
   Note. No content is stored, since the deployed files hold the current version
-  and git holds the old ones. Another channel, e.g. Bluesky, would track the
-  same records under its own name.
+  and git holds the old ones.
+- **Posting to Bluesky** (`bluesky.ts`): the same comparison under its own
+  channel (`atproto`), see below.
 
 What triggers sending: the `deploy` job runs in the GitHub environment
 `production`, so when it succeeds GitHub sends a `deployment_status` event. The
@@ -93,6 +94,26 @@ again sends nothing new.
 
 State lives in D1 (`worker/migrations/`): followers, what was announced, the
 delivery queue, and recently seen activity ids.
+
+## Bluesky
+
+New notes are also posted to the Bluesky account `@jan.hrmnn.net`, whose server
+is another Worker (`pds/`). It happens in the same run as the Fediverse sync,
+after it, and a failure there is only logged and retried by the next hourly run.
+
+- A note of up to 300 characters is posted in full. A longer one becomes an
+  excerpt with a card linking to the page, and so does a short note with links
+  or images, since the post is plain text.
+- Removing a note deletes its post. Editing one changes nothing, as Bluesky
+  posts can't be edited.
+- Notes from before this was deployed aren't posted.
+- A post deleted on Bluesky by hand stays deleted.
+
+To turn it on, create an app password in the Bluesky app (Settings → Privacy and
+security → App passwords), signed in as `@jan.hrmnn.net`. Add it in the
+Cloudflare dashboard to `hrmnn-net-ap` as the secret `BLUESKY_APP_PASSWORD`.
+Until then new notes wait, and are posted once it's there. Revoking the app
+password turns it off.
 
 ## Setup (one-time, in this order)
 

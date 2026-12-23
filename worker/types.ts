@@ -3,6 +3,11 @@ export interface Env {
   DB: D1Database;
   AP_PRIVATE_KEY: string;
   GITHUB_WEBHOOK_SECRET: string;
+  // The Bluesky account the notes are posted to, and its server.
+  BLUESKY_HANDLE: string;
+  BLUESKY_PDS: string;
+  // Optional: without it, nothing is posted to Bluesky.
+  BLUESKY_APP_PASSWORD?: string;
   // Optional: how many deliveries one run may send. The default stays under the
   // Workers Free limit of 50 outbound requests per invocation.
   DELIVERY_BATCH?: string;
