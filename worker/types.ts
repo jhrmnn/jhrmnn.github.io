@@ -4,7 +4,7 @@ export interface Env {
   AP_PRIVATE_KEY: string;
   GITHUB_WEBHOOK_SECRET: string;
   // The Bluesky account the notes are posted to, and its server.
-  BLUESKY_HANDLE: string;
+  BLUESKY_DID: string;
   BLUESKY_PDS: string;
   // Optional: without it, nothing is posted to Bluesky.
   BLUESKY_APP_PASSWORD?: string;

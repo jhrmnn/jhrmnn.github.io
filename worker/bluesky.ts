@@ -1,25 +1,28 @@
-// Post new notes to the Bluesky account @jan.hrmnn.net, through its own server
-// (pds/). Like sync.ts, this compares the deployed post records with the
-// `published` table, under its own channel, and is safe to run again:
+// Mirror the notes to the Bluesky account @jan.hrmnn.net, through its own server
+// (pds/). Each run compares the deployed post records with the posts that are
+// there, and evens them out:
 //
-//   a note that wasn't posted yet    -> post it: in full if it fits, otherwise
-//                                       an excerpt with a link card
-//   a note that's no longer deployed -> delete its post
-//   an edited note                   -> nothing; Bluesky posts can't be edited
+//   a note without a post                -> post it, dated like the note: in full
+//                                           if it fits, otherwise an excerpt with
+//                                           a link card
+//   a post whose note isn't deployed     -> delete it
 //
-// Without the BLUESKY_APP_PASSWORD secret nothing is sent, and new notes wait.
+// Nothing is remembered in between. A post made here names its note in NOTE_URL,
+// which also keeps posts written in the app out of this. So deleting a post makes
+// the next run post the note again, as it reads by then; that's the way to carry
+// over an edit, which isn't done automatically since it costs the post's likes
+// and replies.
 
 import { sha256 } from './keys';
-import { hashOf, publishedRows, setPublished, takeBaseline } from './published';
 import { Env, Json, USER_AGENT, readAsset } from './types';
 
-const CHANNEL = 'atproto';
 const COLLECTION = 'app.bsky.feed.post';
+// An extra field in the post's record, which Bluesky ignores.
+const NOTE_URL = 'hrmnnNoteUrl';
 const MAX_GRAPHEMES = 300;
 const TIMEOUT_MS = 15_000;
 
 export interface BlueskyReport {
-  baseline?: number;
   posted: number;
   deleted: number;
   waiting: number; // for the app password, or for the next run after an error
@@ -35,7 +38,7 @@ export function excerpt(text: string): string {
 }
 
 // The Bluesky post for a note's record (posts.py).
-export function blueskyPost(record: Json, createdAt: Date): Json {
+export function blueskyPost(record: Json): Json {
   const full = record.title ? `${record.title}\n\n${record.content_text}` : record.content_text;
   const fits = graphemes(full).length <= MAX_GRAPHEMES;
   // Plain text loses links and images, so those notes link to the page too.
@@ -56,12 +59,13 @@ export function blueskyPost(record: Json, createdAt: Date): Json {
           },
         }),
     langs: ['en'],
-    createdAt: createdAt.toISOString(),
+    createdAt: new Date(record.date_published).toISOString(),
+    [NOTE_URL]: record.url,
   };
 }
 
 // The post's key, a timestamp id (https://atproto.com/specs/tid). Derived from
-// the note alone, so a retry overwrites its own post rather than adding another.
+// the note alone, so overlapping runs write the same post rather than two.
 export async function recordKey(record: Json): Promise<string> {
   const hash = new DataView((await sha256(record.id)).buffer);
   const micros = BigInt(Date.parse(record.date_published)) * 1000n + BigInt(hash.getUint32(0) % 1000);
@@ -71,78 +75,72 @@ export async function recordKey(record: Json): Promise<string> {
   return key;
 }
 
-async function call(env: Env, method: string, body: Json, token?: string): Promise<Json> {
+async function call(env: Env, method: string, init: RequestInit = {}): Promise<Json> {
   const res = await fetch(`${env.BLUESKY_PDS}/xrpc/${method}`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'user-agent': USER_AGENT,
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(body),
+    ...init,
+    headers: { 'user-agent': USER_AGENT, ...init.headers },
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`${method}: ${res.status} ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) throw new Error(`${method.split('?')[0]}: ${res.status} ${(await res.text()).slice(0, 300)}`);
   return res.json();
+}
+
+function post(env: Env, method: string, body: Json, token?: string): Promise<Json> {
+  return call(env, method, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+  });
+}
+
+// The posts made here, as [note URL, post key].
+async function mirrored(env: Env): Promise<[string, string][]> {
+  const found: [string, string][] = [];
+  let cursor: string | undefined;
+  do {
+    const query = new URLSearchParams({ repo: env.BLUESKY_DID, collection: COLLECTION, limit: '100', ...(cursor ? { cursor } : {}) });
+    const page = await call(env, `com.atproto.repo.listRecords?${query}`);
+    for (const { uri, value } of page.records) {
+      if (value[NOTE_URL]) found.push([value[NOTE_URL], uri.split('/').pop()]);
+    }
+    cursor = page.cursor;
+  } while (cursor);
+  return found;
 }
 
 export async function syncBluesky(env: Env): Promise<BlueskyReport> {
   const feed = await readAsset(env, '/feed.json');
-  if (!feed) throw new Error('/feed.json not deployed');
-  const records: Json[] = feed.items ?? [];
+  if (!Array.isArray(feed?.items)) throw new Error('/feed.json not deployed');
+  const records: Json[] = feed.items;
 
-  const baseline = await Promise.all(records.map(async (r) => ({ id: r.id, ref: '', hash: await hashOf(r) })));
-  if (await takeBaseline(env, CHANNEL, baseline)) {
-    return { baseline: records.length, posted: 0, deleted: 0, waiting: 0 };
-  }
+  const posts = await mirrored(env);
+  const there = new Set(posts.map(([url]) => url));
+  const deployed = new Set(records.map((r) => r.url));
+  const missing = records.filter((r) => !there.has(r.url)).reverse(); // oldest first
+  const orphaned = posts.filter(([url]) => !deployed.has(url));
 
-  const rows = await publishedRows(env, CHANNEL);
-  const live = new Set(rows.filter((row) => !row.deleted).map((row) => row.id));
-  const deployed = new Set(records.map((r) => r.id));
-  const fresh = records.filter((r) => !live.has(r.id)).reverse(); // oldest first
-  const gone = rows.filter((row) => !row.deleted && !deployed.has(row.id));
-
-  const report: BlueskyReport = { posted: 0, deleted: 0, waiting: fresh.length + gone.length };
+  const report: BlueskyReport = { posted: 0, deleted: 0, waiting: missing.length + orphaned.length };
   if (report.waiting === 0 || !env.BLUESKY_APP_PASSWORD) return report;
 
-  const session = await call(env, 'com.atproto.server.createSession', {
-    identifier: env.BLUESKY_HANDLE,
+  const { accessJwt } = await post(env, 'com.atproto.server.createSession', {
+    identifier: env.BLUESKY_DID,
     password: env.BLUESKY_APP_PASSWORD.trim(),
   });
-  // Each is recorded as soon as it's done, and a failure doesn't hold up the rest.
-  const attempt = async (id: string, action: () => Promise<void>) => {
+  const write = async (method: string, url: string, body: Json, done: 'posted' | 'deleted') => {
     try {
-      await action();
+      await post(env, method, { repo: env.BLUESKY_DID, collection: COLLECTION, ...body }, accessJwt);
+      report[done]++;
       report.waiting--;
     } catch (e) {
-      console.log(`bluesky: ${id}: ${(e as Error).message}`);
+      // Left for the next run, without holding up the rest.
+      console.log(`bluesky: ${url}: ${(e as Error).message}`);
     }
   };
-  for (const record of fresh) {
-    await attempt(record.id, async () => {
-      const { uri } = await call(env, 'com.atproto.repo.putRecord', {
-        repo: session.did,
-        collection: COLLECTION,
-        rkey: await recordKey(record),
-        record: blueskyPost(record, new Date()),
-      }, session.accessJwt);
-      await setPublished(env, CHANNEL, { id: record.id, ref: uri, hash: await hashOf(record) }).run();
-      report.posted++;
-    });
+  for (const r of missing) {
+    await write('com.atproto.repo.putRecord', r.url, { rkey: await recordKey(r), record: blueskyPost(r) }, 'posted');
   }
-  for (const row of gone) {
-    await attempt(row.id, async () => {
-      // Notes from before the baseline were never posted.
-      if (row.ref) {
-        await call(env, 'com.atproto.repo.deleteRecord', {
-          repo: session.did,
-          collection: COLLECTION,
-          rkey: row.ref.split('/').pop(),
-        }, session.accessJwt);
-        report.deleted++;
-      }
-      await setPublished(env, CHANNEL, row, 1).run();
-    });
+  for (const [url, rkey] of orphaned) {
+    await write('com.atproto.repo.deleteRecord', url, { rkey }, 'deleted');
   }
   return report;
 }

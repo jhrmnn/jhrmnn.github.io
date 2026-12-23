@@ -28,7 +28,7 @@ crons = ["0 * * * *"]
 
 [vars]
 # The account the notes are posted to, and its server (pds/).
-BLUESKY_HANDLE = "jan.hrmnn.net"
+BLUESKY_DID = "did:web:jan.hrmnn.net"
 BLUESKY_PDS = "https://jan.hrmnn.net"
 
 [observability]

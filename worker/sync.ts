@@ -11,11 +11,11 @@
 // Sync takes no input and is idempotent, so it's safe to run on every deploy
 // webhook and again from the cron: running it twice queues nothing new.
 //
-// `published` is keyed by channel: Bluesky tracks the same records on its own
-// (bluesky.ts).
+// `published` is keyed by channel, though only this one uses it: Bluesky can be
+// asked what's there (bluesky.ts).
 
 import { queueForFollowers } from './delivery';
-import { hashOf, publishedRows, setPublished, takeBaseline } from './published';
+import { sha256, toHex } from './keys';
 import { ACTOR_PATH, AS_CONTEXT, AS_PUBLIC, Env, Json, getSelf, readAsset } from './types';
 
 const CHANNEL = 'activitypub';
@@ -31,6 +31,10 @@ interface Wanted {
   hash: string; // of the source record
   ref: string; // the ActivityPub object's id
   load: () => Promise<Json | null>; // the object to send
+}
+
+async function hashOf(obj: Json): Promise<string> {
+  return toHex(await sha256(JSON.stringify(obj))).slice(0, 16);
 }
 
 export async function sync(env: Env): Promise<SyncReport> {
@@ -55,13 +59,27 @@ export async function sync(env: Env): Promise<SyncReport> {
   wanted.set(self.actor, { hash: await hashOf(actor), ref: self.actor, load: async () => actor });
 
   const now = Date.now();
-  const baseline = [...wanted].map(([id, { ref, hash }]) => ({ id, ref, hash }));
-  if (await takeBaseline(env, CHANNEL, baseline)) {
+  const { results: rows } = await env.DB.prepare(
+    'SELECT id, ref, hash, deleted FROM published WHERE channel = ?1',
+  ).bind(CHANNEL).all<{ id: string; ref: string; hash: string; deleted: number }>();
+  const known = new Map(rows.map((r) => [r.id, r]));
+  const record = (id: string, ref: string, hash: string, deleted = 0) =>
+    env.DB.prepare(
+      `INSERT INTO published (channel, id, ref, hash, deleted, changed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+       ON CONFLICT (channel, id) DO UPDATE SET ref = ?3, hash = ?4, deleted = ?5, changed_at = ?6`,
+    ).bind(CHANNEL, id, ref, hash, deleted, now);
+
+  // First run: everything already on the site counts as announced, so turning
+  // federation on doesn't re-post the archive.
+  const baselineKey = `baseline:${CHANNEL}`;
+  const baseline = await env.DB.prepare('SELECT value FROM meta WHERE key = ?1').bind(baselineKey).first();
+  if (!baseline) {
+    await env.DB.batch([
+      ...[...wanted].map(([id, w]) => record(id, w.ref, w.hash)),
+      env.DB.prepare('INSERT INTO meta (key, value) VALUES (?1, ?2)').bind(baselineKey, new Date(now).toISOString()),
+    ]);
     return { baseline: wanted.size, create: 0, update: 0, delete: 0 };
   }
-
-  const rows = await publishedRows(env, CHANNEL);
-  const known = new Map(rows.map((r) => [r.id, r]));
 
   const report: SyncReport = { create: 0, update: 0, delete: 0 };
   const statements: D1PreparedStatement[] = [];
@@ -103,7 +121,7 @@ export async function sync(env: Env): Promise<SyncReport> {
       });
       report.update++;
     }
-    statements.push(setPublished(env, CHANNEL, { id, ref: w.ref, hash: w.hash }));
+    statements.push(record(id, w.ref, w.hash));
   }
 
   for (const row of rows) {
@@ -116,7 +134,7 @@ export async function sync(env: Env): Promise<SyncReport> {
       ...addressing,
       object: { id: row.ref, type: 'Tombstone' },
     });
-    statements.push(setPublished(env, CHANNEL, row, 1));
+    statements.push(record(row.id, row.ref, row.hash, 1));
     report.delete++;
   }
 
