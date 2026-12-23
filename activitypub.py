@@ -142,7 +142,7 @@ SUMMARY = (
 )
 # Verified by the receiving server: it fetches the link and looks for a rel="me"
 # link back to the profile's `url` (PROFILE_URL).
-FIELDS = [('Website', link(BASE_URL, rel='me nofollow noopener noreferrer'))]
+FIELDS = [('Website', link(f'{BASE_URL}/notes/', rel='me nofollow noopener noreferrer'))]
 
 
 def actor(public_key_pem, published=None):
