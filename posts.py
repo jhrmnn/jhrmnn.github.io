@@ -133,9 +133,9 @@ ACCOUNT_META = {'pinned', 'fediverse_pinned', 'fediverse_version'}
 
 def split_front_matter(text):
     """A post file's metadata and body. The optional YAML front matter takes
-    `title`, `pinned: true` to pin the post to the profile on the Fediverse and
-    Bluesky (which shows only the newest one), and `fediverse_version: 2` (3, ...)
-    to delete it on the Fediverse and send it anew."""
+    `title`, `pinned: true` to pin the post to the top of the notes page and to the
+    profile on the Fediverse and Bluesky (which shows only the newest one), and
+    `fediverse_version: 2` (3, ...) to delete it on the Fediverse and send it anew."""
     if not text.startswith('---\n'):
         return {}, text
     _, front_matter, body = text.split('---\n', 2)
@@ -269,6 +269,7 @@ def page(record):
             display_date(record['date_modified']) if record.get('date_modified') else None
         ),
         'content_html': Markup(record['content_html']),
+        'pinned': record['_activitypub'].get('pinned', False),
     }
 
 
@@ -404,7 +405,9 @@ def main(argv):
         env,
         'templates/blog.html.in',
         {
-            'posts': posts,
+            # Pinned posts first, each group still newest first (the sort is
+            # stable). The feeds stay chronological.
+            'posts': sorted(posts, key=lambda p: not p['pinned']),
             'settings': settings,
             'fediverse': {'handle': activitypub.HANDLE, 'actor': activitypub.ACTOR_URL},
             'bluesky': BLUESKY_HANDLE,
