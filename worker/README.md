@@ -56,8 +56,10 @@ The site's files go to `_site/`, the federation host's to `_ap/`. A
 outbox and Notes). Each post page links its Note with
 `<link rel="alternate" type="application/activity+json">`, so pasting a page
 URL into Mastodon's search finds the post. Profile and post links shown on
-Mastodon go to `hrmnn.net`, so `ap.` is rarely seen; opening it in a
-browser redirects to the website.
+Mastodon go to `hrmnn.net`, so `ap.` is rarely seen. A mention of the
+account in someone's bio does link to `ap.hrmnn.net/`, which redirects to the
+notes page. That page shows the handle and a "follow from your server" box
+(`templates/blog.html.in`).
 
 The Worker code (`worker/`) handles only what can't be static, both of them
 messages:
