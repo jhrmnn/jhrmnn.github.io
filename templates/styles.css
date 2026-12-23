@@ -387,7 +387,8 @@ tr.heading:not(:first-child) td {
     margin-bottom: 0.1em;
 }
 
-.h-feed time {
+.h-feed time,
+.h-feed .pinned {
     color: #666;
     font-size: 0.85em;
 }
@@ -402,7 +403,8 @@ tr.heading:not(:first-child) td {
 @media (prefers-color-scheme: dark) {
 
     .postmeta,
-    .h-feed time {
+    .h-feed time,
+    .h-feed .pinned {
         color: #999;
     }
 }

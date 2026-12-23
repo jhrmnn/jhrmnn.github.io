@@ -108,7 +108,7 @@ delivery queue, and recently seen activity ids.
 
 The name, bio, pronouns, picture and links of both accounts come from `personal`
 in `data/cv.yaml` (see `personal.py`), and the pins from `pinned: true` in a post's
-front matter. Bluesky has room for one pin, so it gets the newest. Edit them there,
+front matter, which also puts the post at the top of the notes page. Bluesky has room for one pin, so it gets the newest. Edit them there,
 not in the Bluesky app: the next run overwrites what was changed in the app.
 
 The picture's URL on the Fediverse ends in a hash of its contents, since servers
