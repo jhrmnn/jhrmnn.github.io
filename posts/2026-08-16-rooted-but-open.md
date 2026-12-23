@@ -1,3 +1,7 @@
+---
+fediverse_version: 2
+pinned: true
+---
 Rooted but open.
 
 Pro-local yet cosmopolitan.\

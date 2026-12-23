@@ -28,7 +28,8 @@ import yaml
 from markupsafe import Markup
 
 import activitypub
-from common import strip_html
+from common import load_ctx, strip_html
+from personal import Profile
 from render import finalize_doc, make_env, md_to_html
 
 BASE_URL = 'https://hrmnn.net'
@@ -126,37 +127,67 @@ def extract_leading_title(body):
     return title, '\n'.join(lines[i + 1:])
 
 
-def git_dates(path):
-    """First and last git author dates touching `path`, as ISO-8601 strings,
-    or (None, None) if the file isn't tracked yet (e.g. a brand-new post in
-    local dev, or git history unavailable). The last date drives dt-updated,
-    which surfaces the visible "updated …" badge on an edited post. Needs full
-    history at render time (CI checks out with fetch-depth: 0) and git present
-    in the render image — without git, checkout falls back to a REST tarball
-    with no .git and every post would silently lose its timestamps.
+# Metadata that isn't part of the post itself. `pinned` was called
+# `fediverse_pinned` for a while, so that's in the history.
+ACCOUNT_META = {'pinned', 'fediverse_pinned', 'fediverse_version'}
+
+
+def split_front_matter(text):
+    """A post file's metadata and body. The optional YAML front matter takes
+    `title`, `pinned: true` to pin the post to the top of the notes page and to the
+    profile on the Fediverse and Bluesky (which shows only the newest one), and
+    `fediverse_version: 2` (3, ...) to delete it on the Fediverse and send it anew."""
+    if not text.startswith('---\n'):
+        return {}, text
+    _, front_matter, body = text.split('---\n', 2)
+    return yaml.safe_load(front_matter) or {}, body
+
+
+def git(*args):
+    """Run git; None if it's missing or fails, with a warning.
 
     `safe.directory=*` defuses git's dubious-ownership guard, which otherwise
     aborts when the checkout is owned by a different user than the render
     process (common in containers)."""
     try:
-        proc = subprocess.run(
-            ['git', '-c', 'safe.directory=*', 'log', '--format=%aI', '--', str(path)],
-            capture_output=True,
-            text=True,
-        )
+        proc = subprocess.run(['git', '-c', 'safe.directory=*', *args], capture_output=True, text=True)
     except FileNotFoundError:
         # git missing entirely (e.g. not installed in the render image): this is
         # a real misconfiguration, not an untracked post, so make it loud.
-        print(f'warning: git not found; {path} loses its timestamps', file=sys.stderr)
-        return None, None
+        print('warning: git not found; posts lose their timestamps', file=sys.stderr)
+        return None
     if proc.returncode != 0:
         # Not a git repo (e.g. REST-tarball checkout) or another git error.
-        print(f'warning: git log failed for {path}: {proc.stderr.strip()}', file=sys.stderr)
-        return None, None
-    out = proc.stdout.split()
-    if not out:
+        print(f'warning: git {args[0]} failed: {proc.stderr.strip()}', file=sys.stderr)
+        return None
+    return proc.stdout
+
+
+def git_dates(path):
+    """When `path` was first committed and last edited (git author dates), as
+    ISO-8601 strings, or (None, None) if the file isn't tracked yet (e.g. a
+    brand-new post in local dev, or git history unavailable). The last date
+    drives dt-updated, which surfaces the visible "updated …" badge on an edited
+    post. Changing only ACCOUNT_META isn't an edit. Needs full history at
+    render time (CI checks out with fetch-depth: 0) and git present in the render
+    image — without git, checkout falls back to a REST tarball with no .git and
+    every post would silently lose its timestamps."""
+    log = git('log', '--format=%H %aI', '--', str(path))
+    if not log:
         return None, None  # tracked repo but file not committed yet (local dev)
-    return out[-1], out[0]  # git log is newest-first: oldest, newest
+    commits = [line.split() for line in log.splitlines()]  # newest first
+
+    def content(commit):
+        text = git('show', f'{commit}:./{path}')
+        if text is None:
+            return None
+        meta, body = split_front_matter(text)
+        return {k: v for k, v in meta.items() if k not in ACCOUNT_META}, body.strip()
+
+    contents = [content(commit) for commit, _ in commits] if len(commits) > 1 else []
+    edited = next((date for (_, date), new, old in zip(commits, contents, contents[1:]) if new != old), None)
+    first = commits[-1][1]
+    return first, edited or first
 
 
 def publication_date(day, first_commit):
@@ -174,12 +205,7 @@ def publication_date(day, first_commit):
 def parse_post(path):
     """Read one `posts/YYYY-MM-DD-slug.md` into its post record (see
     `post_record`). Everything else about the post derives from the record."""
-    text = path.read_text()
-    meta = {}
-    body = text
-    if text.startswith('---\n'):
-        _, front_matter, body = text.split('---\n', 2)
-        meta = yaml.safe_load(front_matter) or {}
+    meta, body = split_front_matter(path.read_text())
     m = FILENAME_RE.search(path.name)
     if not m:
         sys.exit(f'error: post filename must be YYYY-MM-DD-slug.md: {path.name}')
@@ -188,9 +214,8 @@ def parse_post(path):
     # /notes/2026-05-05-consciousness/, so the date lives in the URL too.
     canonical = f'{BASE_URL}/notes/{path.stem}/'
     # Timestamps come from git: the first commit pins the publication time (see
-    # publication_date), the latest is the last edit. When a post has been
-    # committed more than once, the edit time becomes date_modified, which
-    # drives the page's "updated" badge and an Update to followers.
+    # publication_date). When a later one changed the text, the last such
+    # edit's time becomes date_modified, which drives the page's "updated" badge and an Update to followers.
     first_commit, last_commit = git_dates(path)
     published = publication_date(date(int(year), int(month), int(day)), first_commit)
     updated = last_commit if first_commit and last_commit != first_commit else None
@@ -198,6 +223,9 @@ def parse_post(path):
     # short, status-style post). An explicit `title:` in front matter wins;
     # otherwise a leading level-1 heading in the body is promoted to the title
     # (and dropped from the body).
+    version = meta.get('fediverse_version', 1)
+    if type(version) is not int or version < 1:
+        sys.exit(f'error: fediverse_version must be a whole number from 1: {path.name}')
     title = meta.get('title')
     if title is None:
         title, body = extract_leading_title(body)
@@ -207,7 +235,8 @@ def parse_post(path):
         md_blocks_to_html(body),
         published,
         updated,
-        activitypub.note_id(path.stem),
+        activitypub.note_id(path.stem, version),
+        meta.get('pinned', False),
     )
 
 
@@ -247,7 +276,7 @@ def page(record):
         # The post's ActivityStreams Note, advertised from the page via
         # <link rel="alternate">.
         'note_url': record['_activitypub']['note'],
-        # Where to comment on Bluesky, and where the approved comments are.
+        # Where to comment on Bluesky, and where the comments to show are.
         'bluesky_url': f'https://bsky.app/profile/{BLUESKY_HANDLE}/post/{bluesky_key(record)}',
         'comments_url': activitypub.comments_url(path.strip('/').split('/')[-1]),
         # The templates omit p-name when absent so microformats2 parsers treat
@@ -260,6 +289,7 @@ def page(record):
             display_date(record['date_modified']) if record.get('date_modified') else None
         ),
         'content_html': Markup(record['content_html']),
+        'pinned': record['_activitypub'].get('pinned', False),
     }
 
 
@@ -274,7 +304,7 @@ def html_to_text(content_html):
     return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
-def post_record(canonical, title, content_html, published, updated, note_url):
+def post_record(canonical, title, content_html, published, updated, note_url, pinned):
     """A post as a protocol-neutral record, written to notes/<segment>/post.json
     and collected in notes/feed.json. Every published form derives from it: the
     page, the ActivityPub Note (activitypub.py), and the Bluesky post
@@ -292,6 +322,8 @@ def post_record(canonical, title, content_html, published, updated, note_url):
     if updated:
         record['date_modified'] = updated
     record['_activitypub'] = {'note': note_url}
+    if pinned:
+        record['_activitypub']['pinned'] = True
     return record
 
 
@@ -349,8 +381,8 @@ def render_to(env, template_name, ctx, dest):
 def main(argv):
     p = argparse.ArgumentParser()
     p.add_argument('posts_dir', type=Path)
-    # The static context files are accepted (so the Makefile can pass $(CTX))
-    # but unused: blog pages only need constant author info.
+    # The static context files, for the accounts' profile (personal.py). The
+    # blog pages only need constant author info.
     p.add_argument('ctx', nargs='*', type=Path)
     p.add_argument('--generated')
     p.add_argument('-o', dest='outdir', type=Path, required=True)
@@ -393,7 +425,9 @@ def main(argv):
         env,
         'templates/blog.html.in',
         {
-            'posts': posts,
+            # Pinned posts first, each group still newest first (the sort is
+            # stable). The feeds stay chronological.
+            'posts': sorted(posts, key=lambda p: not p['pinned']),
             'settings': settings,
             'fediverse': {'handle': activitypub.HANDLE, 'actor': activitypub.ACTOR_URL},
             'bluesky': BLUESKY_HANDLE,
@@ -401,7 +435,7 @@ def main(argv):
         a.outdir / 'notes' / 'index.html',
     )
 
-    activitypub.write_all(records, a.outdir, a.ap_out, a.outdir / 'notes' / 'feed.json')
+    activitypub.write_all(records, Profile(load_ctx(a.ctx)['personal']), a.outdir, a.ap_out, a.outdir / 'notes' / 'feed.json')
     (a.outdir / '_headers').write_text(FEED_HEADERS + activitypub.SITE_HEADERS)
     print(f'rendered {len(posts)} post(s) + blog index + feeds + ActivityPub', file=sys.stderr)
 

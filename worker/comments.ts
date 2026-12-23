@@ -1,17 +1,19 @@
 // Comments on the notes: replies people write on their own Fediverse server or
-// on Bluesky, shown under the note once approved (review.ts).
+// on Bluesky. The ones we like there are shown under the note.
 //
-//   Fediverse   replies arrive in the inbox (inbox.ts)
-//   Bluesky     its public API is asked every hour (collectBluesky)
+//   Fediverse   replies arrive in the inbox (inbox.ts) and are kept. @janh has no
+//               app to like them with, so that's done on /review (review.ts)
+//   Bluesky     liked in the app, as @jan.hrmnn.net. Every ten minutes, its public
+//               API is asked which ones (collectBluesky); only those are kept
 //
 // Only public, direct replies to a note count; replies to replies are ignored.
 // Nothing is passed on from one network to the other.
 //
-// What's stored is plain text, and what's shown is exactly what was approved: a
-// changed text goes back to pending, and a changed name alone is ignored.
+// What's stored is plain text, and what's shown is exactly what was liked: after
+// an edit, a reply is hidden until confirmed, and a changed name is ignored.
 
-import { recordKey } from './bluesky';
-import { AS_PUBLIC, Env, Json, USER_AGENT, getSelf, idOf, readAsset } from './types';
+import { appview, recordKey, shownPosts } from './bluesky';
+import { AS_PUBLIC, Env, Json, idOf, readAsset } from './types';
 
 const MAX_HTML = 20_000;
 const MAX_TEXT = 5_000;
@@ -20,13 +22,14 @@ const MAX_NAME = 100;
 export interface Comment {
   id: string;
   source: 'fediverse' | 'bluesky';
-  note: string;
+  note: string; // the URL of the note's page
   author: string;
   name: string;
   handle: string;
   url: string;
   text: string;
   published: number;
+  inbox?: string; // the author's, on the Fediverse: where a Like goes
 }
 
 // ------------------------------------------------------------------- storing
@@ -36,20 +39,13 @@ function clean(text: string, max: number): string {
   return t.length > max ? `${t.slice(0, max).toWellFormed()}…` : t.toWellFormed();
 }
 
-// Store a comment, or its new text. An approved comment whose text changed has
-// to be approved again; a rejected one stays rejected.
-function save(env: Env, c: Comment, now: number): D1PreparedStatement {
-  return env.DB.prepare(
-    `INSERT INTO comments (id, source, note, author, name, handle, url, text, published, changed_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-     ON CONFLICT (id) DO UPDATE SET
-       name = ?5, handle = ?6, url = ?7, text = ?8, changed_at = ?10,
-       status = CASE status WHEN 'approved' THEN 'pending' ELSE status END
-     WHERE author = ?4 AND text <> ?8`,
-  ).bind(
+const COLUMNS = 'id, source, note, author, name, handle, url, text, published, inbox, shown, changed_at';
+
+function values(c: Comment, now: number): (string | number | null)[] {
+  return [
     c.id, c.source, c.note, c.author, clean(c.name, MAX_NAME) || c.handle, clean(c.handle, MAX_NAME),
-    c.url, c.text, Math.min(c.published || now, now), now,
-  );
+    c.url, c.text, Math.min(c.published || now, now), c.inbox ?? null, c.source === 'bluesky' ? 1 : 0, now,
+  ];
 }
 
 export async function deleteComment(env: Env, id: string, author: string): Promise<void> {
@@ -120,7 +116,8 @@ export async function receiveReply(env: Env, object: unknown, signer: string, ac
 
   const target = idOf(reply.inReplyTo);
   const feed = await readAsset(env, '/feed.json');
-  if (!target || !feed?.items?.some((r: Json) => r._activitypub?.note === target)) return;
+  const note = target && feed?.items?.find((r: Json) => r._activitypub?.note === target);
+  if (!note || typeof actor.inbox !== 'string' || !actor.inbox.startsWith('https://')) return;
 
   const user = String(actor.preferredUsername ?? '');
   const warning = typeof reply.summary === 'string' ? htmlToText(reply.summary) : '';
@@ -128,44 +125,30 @@ export async function receiveReply(env: Env, object: unknown, signer: string, ac
   const body = htmlToText(reply.content).replace(/^@janh(@[\w.-]+)?(\s+|$)/i, '');
   if (!body) return; // e.g. just a picture
   const url = asList(reply.url).find((u) => sameHost(u, signer)) as string | undefined;
-  await save(env, {
+  const comment = values({
     id: reply.id,
     source: 'fediverse',
-    note: target,
+    note: note.url,
     author: signer,
     name: String(actor.name ?? '') || user,
     handle: `@${user}@${new URL(signer).host}`,
     url: url ?? reply.id,
     text: clean(warning ? `[${warning}]\n\n${body}` : body, MAX_TEXT),
     published: Date.parse(reply.published),
-  }, Date.now()).run();
-  console.log(`comments: ${reply.id} on ${target}`);
+    inbox: actor.inbox,
+  }, Date.now());
+  await env.DB.prepare(
+    `INSERT INTO comments (${COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+     ON CONFLICT (id) DO UPDATE SET
+       name = ?5, handle = ?6, url = ?7, text = ?8, inbox = ?10, shown = 0, changed_at = ?12
+     WHERE author = ?4 AND text <> ?8`,
+  ).bind(...comment).run();
+  console.log(`comments: ${reply.id} on ${note.url}`);
 }
 
 // ------------------------------------------------------------------- Bluesky
 
-const APPVIEW = 'https://public.api.bsky.app';
-const MAX_URIS = 25; // per getPosts
 const MAX_THREADS = 40; // per run, under Workers Free's 50 outbound requests
-const TIMEOUT_MS = 15_000;
-
-async function appview(method: string, params: [string, string][]): Promise<Json> {
-  const res = await fetch(`${APPVIEW}/xrpc/${method}?${new URLSearchParams(params)}`, {
-    headers: { 'user-agent': USER_AGENT },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!res.ok) throw new Error(`${method}: ${res.status} ${(await res.text()).slice(0, 300)}`);
-  return res.json();
-}
-
-async function getPosts(uris: string[]): Promise<Json[]> {
-  const found: Json[] = [];
-  for (let i = 0; i < uris.length; i += MAX_URIS) {
-    const batch = uris.slice(i, i + MAX_URIS).map((u): [string, string] => ['uris', u]);
-    found.push(...(await appview('app.bsky.feed.getPosts', batch)).posts);
-  }
-  return found;
-}
 
 // Accounts can ask not to be shown to people who aren't signed in.
 function mayShow(post: Json): boolean {
@@ -191,64 +174,73 @@ export function blueskyText(record: Json): string {
   return out + text(at);
 }
 
-// Fetch the replies to the mirrored posts, and forget the ones deleted there.
-export async function collectBluesky(env: Env): Promise<{ replies: number; deleted: number }> {
+// Keep the replies to the mirrored posts that we like, and drop the ones that
+// were deleted there or that we no longer like. The account wrote the post at the
+// root of the thread, so Bluesky marks what it liked with `rootAuthorLike`.
+export async function collectBluesky(env: Env): Promise<{ added: number; dropped: number }> {
   const feed = await readAsset(env, '/feed.json');
   if (!Array.isArray(feed?.items)) throw new Error('/feed.json not deployed');
-  const noteOf = new Map<string, string>();
-  for (const r of feed.items) {
-    noteOf.set(`at://${env.BLUESKY_DID}/app.bsky.feed.post/${await recordKey(r)}`, r._activitypub.note);
-  }
+  const pageOf = new Map<string, string>();
+  for (const r of feed.items) pageOf.set(`at://${env.BLUESKY_DID}/app.bsky.feed.post/${await recordKey(r)}`, r.url);
 
+  const { results } = await env.DB.prepare("SELECT id FROM comments WHERE source = 'bluesky'").all<{ id: string }>();
+  const kept = new Set(results.map((r) => r.id));
   const now = Date.now();
-  const seen = new Set<string>();
   const statements: D1PreparedStatement[] = [];
-  const replied = (await getPosts([...noteOf.keys()])).filter((p) => p.replyCount > 0);
+  const inThread = new Map<string, boolean>(); // whether to show it, by URI
+  const report = { added: 0, dropped: 0 };
+
+  const replied = [...(await shownPosts([...pageOf.keys()])).values()].filter((p) => p.replyCount > 0);
   if (replied.length > MAX_THREADS) console.log(`comments: only checking ${MAX_THREADS} of ${replied.length} threads`);
   for (const { uri } of replied.slice(0, MAX_THREADS)) {
-    const { thread } = await appview('app.bsky.feed.getPostThread', [['uri', uri], ['depth', '1'], ['parentHeight', '0']]);
-    for (const { post } of thread.replies ?? []) {
+    const { thread } = await appview('app.bsky.feed.getPostThread', { uri, depth: '1', parentHeight: '0' });
+    for (const { post, threadContext } of thread.replies ?? []) {
       // Blocked and deleted replies come without a post.
-      if (!post || !mayShow(post) || post.record.reply?.parent?.uri !== uri) continue;
+      if (!post || post.record.reply?.parent?.uri !== uri) continue;
       const text = clean(blueskyText(post.record), MAX_TEXT);
-      if (!text) continue;
-      seen.add(post.uri);
-      statements.push(save(env, {
+      const show = !!threadContext?.rootAuthorLike && mayShow(post) && !!text;
+      inThread.set(post.uri, show);
+      if (!show || kept.has(post.uri)) continue;
+      const comment = values({
         id: post.uri,
         source: 'bluesky',
-        note: noteOf.get(uri)!,
+        note: pageOf.get(uri)!,
         author: post.author.did,
         name: post.author.displayName ?? '',
         handle: `@${post.author.handle}`,
         url: `https://bsky.app/profile/${post.author.did}/post/${post.uri.split('/').pop()}`,
         text,
         published: Date.parse(post.record.createdAt),
-      }, now));
+      }, now);
+      statements.push(
+        env.DB.prepare(`INSERT OR IGNORE INTO comments (${COLUMNS}) VALUES (${comment.map(() => '?').join(', ')})`).bind(...comment),
+      );
+      report.added++;
     }
   }
 
   // A thread can leave out a reply for other reasons, so ask for it by name
   // before taking it as deleted.
-  const { results } = await env.DB.prepare("SELECT id FROM comments WHERE source = 'bluesky'").all<{ id: string }>();
-  const missing = results.map((r) => r.id).filter((id) => !seen.has(id));
-  const there = new Set((await getPosts(missing)).filter(mayShow).map((p) => p.uri));
-  const deleted = missing.filter((id) => !there.has(id));
-  statements.push(...deleted.map((id) => env.DB.prepare('DELETE FROM comments WHERE id = ?1').bind(id)));
-
+  const there = await shownPosts([...kept].filter((id) => !inThread.has(id)));
+  for (const id of kept) {
+    const post = there.get(id);
+    if (inThread.get(id) ?? (post && mayShow(post))) continue;
+    statements.push(env.DB.prepare('DELETE FROM comments WHERE id = ?1').bind(id));
+    report.dropped++;
+  }
   if (statements.length > 0) await env.DB.batch(statements);
-  return { replies: seen.size, deleted: deleted.length };
+  return report;
 }
 
 // ------------------------------------------------------------------- showing
 
-// GET /janh/comments/<slug>: a note's approved comments, oldest first, for the
-// script on its page (templates/post.html.in).
+// GET /janh/comments/<slug>: the replies to show on a note's page, oldest first,
+// for the script there (templates/post.html.in).
 export async function comments(env: Env, slug: string): Promise<Response> {
-  const self = await getSelf(env);
   const { results } = await env.DB.prepare(
     `SELECT source, name, handle, url, text, published FROM comments
-     WHERE note = ?1 AND status = 'approved' ORDER BY published`,
-  ).bind(new URL(`notes/${slug}`, self.actor).href).all<Json>();
+     WHERE note = ?1 AND shown = 1 ORDER BY published`,
+  ).bind(`https://hrmnn.net/notes/${slug}/`).all<Json>();
   return Response.json(
     { comments: results.map((c) => ({ ...c, published: new Date(c.published).toISOString() })) },
     { headers: { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=60' } },

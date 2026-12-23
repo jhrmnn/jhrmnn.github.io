@@ -13,7 +13,7 @@ routes = [{ pattern = "ap.hrmnn.net", custom_domain = true }]
 directory = "../_ap"
 binding = "ASSETS"
 # Everything is a static file except these, which reach the Worker first.
-run_worker_first = ["/inbox", "/janh/followers", "/janh/comments/*", "/review", "/pending/*", "/hooks/*"]
+run_worker_first = ["/inbox", "/janh/followers", "/janh/comments/*", "/review", "/replies/*", "/hooks/*"]
 
 [[d1_databases]]
 binding = "DB"
@@ -23,9 +23,9 @@ migrations_dir = "migrations"
 
 [triggers]
 # Retries and catch-up only: new posts go out as soon as GitHub reports the
-# deploy (the /hooks/github webhook). The second collects comments from Bluesky
+# deploy (the /hooks/github webhook). The second collects the replies liked on Bluesky
 # (COMMENTS_CRON in index.ts).
-crons = ["0 * * * *", "30 * * * *"]
+crons = ["0 * * * *", "*/10 * * * *"]
 
 [vars]
 # The account the notes are posted to, and its server (pds/).

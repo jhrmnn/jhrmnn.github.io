@@ -48,12 +48,15 @@ host as their actor:
 | `ap.hrmnn.net/.well-known/webfinger` | the same file; Mastodon checks the actor's host too |
 | `ap.hrmnn.net/janh/actor` | the actor (profile, avatar, public key) |
 | `ap.hrmnn.net/janh/outbox` | every post as a `Create` |
+| `ap.hrmnn.net/janh/featured` | the pinned posts (`pinned: true` in a post's front matter) |
 | `ap.hrmnn.net/janh/notes/<post>` | each post as a `Note`; its `url` is the page on `hrmnn.net` |
+| `ap.hrmnn.net/janh/profile-pic-web.png` | the picture |
 | `ap.hrmnn.net/feed.json` | a copy of `hrmnn.net/notes/feed.json`, read by sync |
+| `ap.hrmnn.net/profile.json` | the profile for Bluesky, read by sync |
 
 The site's files go to `_site/`, the federation host's to `_ap/`. A
 `_headers` file in each sets the content types (ActivityPub's for the actor,
-outbox and Notes). Each post page links its Note with
+outbox, pinned posts and Notes). Each post page links its Note with
 `<link rel="alternate" type="application/activity+json">`, so pasting a page
 URL into Mastodon's search finds the post. Profile and post links shown on
 Mastodon go to `hrmnn.net`, so `ap.` is rarely seen. A mention of the
@@ -68,15 +71,22 @@ The Worker code (`worker/`) handles only what can't be static:
   `Undo` of a follow, `Delete` of an account, and replies to the notes (see
   Comments below). Anything else (likes, boosts) is acknowledged and ignored.
 - **Sending**: after a deploy, *sync* compares the deployed post records
-  (`feed.json`) and the profile (`actor`) with what was last announced.
-  It then queues a `Create` of the Note for a new post, an `Update` for an
-  edited post or a changed profile, and a `Delete` for a removed post. Each goes
-  once to every distinct follower inbox (a server's shared inbox covers all its
-  users), signed with the actor's key. The D1 table `published` keeps, per
-  channel (`activitypub`), each record's id, a hash of the version announced,
-  and the Note's id. That's enough to spot a change and to name a deleted post's
-  Note. No content is stored, since the deployed files hold the current version
-  and git holds the old ones.
+  (`feed.json`) and the profile (`actor`) with what each follower's server was
+  sent, and queues what's missing there: a `Create` of the Note for a post it
+  doesn't have, an `Update` for an edited post or a changed profile, and a
+  `Delete` for a removed post. Each goes once to a server's shared inbox, which
+  covers all its users, signed with the actor's key. Servers can't be asked what
+  they have, so D1 keeps it: `published` has a row for every post there has ever
+  been, with a hash of its current version and the Note's id, and `sent` has the
+  version each inbox was sent. No content is stored, since the deployed files hold
+  the current version and git holds the old ones.
+- **A new follower's server** was sent nothing, so the next sync sends it all
+  posts, with their original dates (Mastodon keeps old ones out of home
+  timelines). It ignores those it already has, so it also gets an `Update` of
+  every edited post and a `Delete` of every removed one, in case it has outdated
+  copies. Mastodon sorts a profile by when posts arrived, so they go out one at a
+  time, oldest first. This waits until the server has our `Accept`, since Mastodon drops posts
+  from accounts nobody there follows.
 - **Mirroring to Bluesky** (`bluesky.ts`), see below.
 - **Comments** (`comments.ts`, `review.ts`), see below.
 
@@ -91,57 +101,83 @@ again sends nothing new.
 
 `GET /janh/followers` returns the follower count only, not the list.
 
-State lives in D1 (`worker/migrations/`): followers, what was announced, the
+State lives in D1 (`worker/migrations/`): followers, what each was sent, the
 delivery queue, and recently seen activity ids.
+
+## Profile
+
+The name, bio, pronouns, picture and links of both accounts come from `personal`
+in `data/cv.yaml` (see `personal.py`), and the pins from `pinned: true` in a post's
+front matter, which also puts the post at the top of the notes page. Bluesky has room for one pin, so it gets the newest. Edit them there,
+not in the Bluesky app: the next run overwrites what was changed in the app.
+
+The picture's URL on the Fediverse ends in a hash of its contents, since servers
+keep their copy until the URL changes.
 
 ## Bluesky
 
-The notes are mirrored to the Bluesky account `@jan.hrmnn.net`, whose server is
-another Worker (`pds/`). In the same run as the Fediverse sync, after it, the
-Worker lists the account's posts and evens out the difference:
+The notes and the profile are mirrored to the Bluesky account `@jan.hrmnn.net`,
+whose server is another Worker (`pds/`). In the same run as the Fediverse sync, the
+Worker compares the account with the site and evens out the difference:
 
 - A note without a post is posted, dated like the note on the website. Up to 300
   characters it's posted in full. A longer one becomes an excerpt, cut
   after a whole sentence if possible, with a card linking to the page. A short
   note with links or images gets the card too, since the post is plain text.
+- A post that no longer matches its note is deleted and posted again, because Bluesky
+  ignores edits later than five minutes after posting. That would cost its likes,
+  replies, reposts and quotes, so a post that has any is **left as it is**. To
+  replace it anyway, delete it on Bluesky, and the next run posts the note again.
+  Only what the post shows counts: an edit further down a long note, or another
+  date, changes nothing.
 - A post whose note was removed is deleted.
+- Whatever differs on the profile is corrected. Fields the site says nothing about
+  (e.g. a banner) are left alone.
 - Posts written in the app are left alone. The mirrored ones are recognised by an
   extra field in the post, `hrmnnNoteUrl`.
 
 Nothing else is stored, so a run fills in whatever is missing, and a failed one is
-made up for by the next (hourly, or after a deploy).
+made up for by the next (hourly, or after a deploy). This also means that a note
+can't be kept off Bluesky by deleting its post. A change to how excerpts are made
+(`bluesky.ts`) replaces every post it affects.
 
-Editing a note doesn't change its post. To carry an edit over, delete the post on
-Bluesky: the next run posts the note again as it is now, with the same date but
-without the likes and replies. This also means that a note can't be kept off
-Bluesky by deleting its post.
+After each deploy, the CI job `bluesky` (`check-bluesky.mjs`) waits up to 10 minutes
+for the account to match, both on its own server and as Bluesky shows it. It fails if
+it doesn't, or if a post was left as it is. The site is live by then either way. To
+check at any time: `make notes && node worker/check-bluesky.mjs` (needs the full git
+history).
 
 To turn it on, create an app password in the Bluesky app (Settings → Privacy and
 security → App passwords), signed in as `@jan.hrmnn.net`. Add it in the
 Cloudflare dashboard to `hrmnn-net-ap` as the secret `BLUESKY_APP_PASSWORD`. The
-next run then posts all notes. Revoking the app password turns it off.
+next run then posts all notes. Revoking the app password turns it off; the CI job
+then fails as soon as something changes.
 
 ## Comments
 
 People comment on a note by replying to it on Bluesky or from their own
-Fediverse server; each note's page links to both. Approved replies are shown on
-the page as plain text, with a link to the original.
+Fediverse server; each note's page links to both. **Liking a reply there shows it
+on the page**, as plain text with a link to the original. Unliking it takes it
+down.
 
-- **Collecting**: Fediverse replies arrive in the inbox. Bluesky's public API is
-  asked once an hour, at half past. Only public replies directly to a note count,
-  not replies to replies, and nothing is passed on between the networks. Replies
-  without text are ignored, and so are Bluesky accounts that ask not to be shown
-  to people who aren't signed in.
-- **Approving**: at <https://ap.hrmnn.net/review>, behind a Cloudflare Access
-  sign-in. The page links a private RSS feed of what's waiting.
-- **Changes**: an edited comment has to be approved again, and one deleted at
-  the source is deleted here too. A rejected one stays rejected.
+- **Bluesky**: like the reply in the app, as `@jan.hrmnn.net`. The Worker asks
+  Bluesky's public API every ten minutes.
+- **Fediverse**: `@janh` has no app, so <https://ap.hrmnn.net/review>, behind a
+  Cloudflare Access sign-in, lists the replies with a button that sends their
+  author a real Like. It also links a private RSS feed of new replies. A like
+  from another account, e.g. the work one, doesn't count: servers tell only the
+  author about it.
+- **What counts**: only public replies directly to a note, not replies to
+  replies, and nothing is passed on between the networks. Replies without text
+  are ignored, and so are Bluesky accounts that ask not to be shown to people who
+  aren't signed in.
+- **Changes**: a reply deleted at the source goes from the page too. One edited
+  on the Fediverse is hidden until confirmed on the review page.
 - **Showing**: a script on the note's page fetches
-  `ap.hrmnn.net/janh/comments/<note>`, so an approval shows within a minute or
-  so, without a build.
+  `ap.hrmnn.net/janh/comments/<note>`, so there's no build involved.
 
-To turn it on, add the sign-in. Until then the review page is closed, and
-comments wait.
+Bluesky needs no setup. For the Fediverse, add the sign-in; until then the page is
+closed, and replies wait.
 
 1. Cloudflare dashboard → Zero Trust → Access controls → Applications → create a
    *self-hosted* application with the public hostname `ap.hrmnn.net` and the
@@ -280,11 +316,9 @@ curl -sI https://www.hrmnn.net/notes/ | grep -i location  # https://hrmnn.net/no
 
 Then search for `@janh@hrmnn.net` on a Mastodon account and follow. The
 follow should be accepted within seconds, and the count at `/janh/followers`
-should go up. The next post you push shows up in that account's home timeline
-once the deploy finishes.
-
-The first sync (the first webhook, or the cron) only records the posts that
-already exist. Turning federation on doesn't re-post the archive.
+should go up. The existing posts appear on the profile after the next hourly run,
+and the next post you push shows up in that account's home timeline once the
+deploy finishes.
 
 Logs: dashboard → `hrmnn-net-ap` → Observability, or `npx wrangler tail -c worker/wrangler.toml`.
 
@@ -302,9 +336,19 @@ npx wrangler dev                        # the static site
 
 ## Limits and non-goals
 
-- Likes and boosts aren't stored or shown on the site.
-- `@janh` can't reply on the Fediverse: answer from another account, or on
-  Bluesky.
+- On a server where nobody follows the account, only the pinned posts show up.
+  Mastodon doesn't read the outbox.
+- A deleted Note can't come back: Mastodon remembers its id and refuses it. To
+  delete a post there and send it afresh, set `fediverse_version: 2` (then 3, ...)
+  in its front matter. That gives its Note a new id, ending in `-v2`; the page's URL stays.
+  Likes and replies are lost. Edits don't need this, they're sent as an `Update`.
+- A pinned post can be out of order on a server that looked up the profile before
+  anyone there followed, since it already has that one.
+- A delivery that fails for 2.5 days is given up, and that server isn't sent it
+  again.
+- Other people's likes and boosts aren't stored or shown on the site.
+- `@janh` can like replies to the notes, but not answer them or like anything
+  else: do that from another account.
 - A note's page links its Bluesky post by a key derived from the note's date
   (`recordKey`), so changing the date of a published note breaks that link and
   the collecting of its Bluesky comments.

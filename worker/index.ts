@@ -4,24 +4,26 @@
 //
 //   POST /inbox                 receive follows and replies         (inbox.ts)
 //   GET  /janh/followers        follower count                      (below)
-//   GET  /janh/comments/<slug>  a note's approved comments          (comments.ts)
-//   ...  /review                approve comments, behind a sign-in  (review.ts)
-//   GET  /pending/<token>.xml   feed of comments to approve         (review.ts)
+//   GET  /janh/comments/<slug>  the replies shown on a note's page  (comments.ts)
+//   ...  /review                like replies, behind a sign-in      (review.ts)
+//   GET  /replies/<token>.xml   feed of new replies                 (review.ts)
 //   POST /hooks/github          deploy finished: announce changes   (github.ts)
 //
 // The hourly cron trigger retries failed deliveries and re-runs the
 // (idempotent) sync in case a webhook was missed. Both also bring Bluesky up to
-// date (bluesky.ts). A second one, half an hour later, collects the comments
-// from Bluesky; it's separate because each run has its own request limit.
+// date (bluesky.ts). A second one collects the replies we like on
+// Bluesky; it's separate because each run has its own request limit.
 
 import { collectBluesky, comments } from './comments';
-import { deliverDue, prune } from './delivery';
+import { prune } from './delivery';
 import { githubHook, runSync } from './github';
 import { inbox } from './inbox';
-import { pendingFeed, review } from './review';
+import { repliesFeed, review } from './review';
 import { AS_CONTEXT, Env, apJson, getSelf } from './types';
 
-const COMMENTS_CRON = '30 * * * *'; // as in wrangler.toml
+const COMMENTS_CRON = '*/10 * * * *'; // as in wrangler.toml
+// The cron may take longer than what follows a webhook.
+const CRON_BUDGET_MS = 5 * 60 * 1000;
 
 async function followers(env: Env): Promise<Response> {
   const self = await getSelf(env);
@@ -47,12 +49,12 @@ export default {
         case '/hooks/github':
           return request.method === 'POST' ? await githubHook(request, env, ctx) : methodNotAllowed('POST');
         case '/review':
-          return reading || request.method === 'POST' ? await review(request, env) : methodNotAllowed('GET, POST');
+          return reading || request.method === 'POST' ? await review(request, env, ctx) : methodNotAllowed('GET, POST');
       }
       const slug = pathname.match(/^\/janh\/comments\/([\w-]+)$/)?.[1];
       if (slug) return reading ? await comments(env, slug) : methodNotAllowed('GET');
-      const token = pathname.match(/^\/pending\/([0-9a-f]+)\.xml$/)?.[1];
-      if (token) return reading ? await pendingFeed(env, origin, token) : methodNotAllowed('GET');
+      const token = pathname.match(/^\/replies\/([0-9a-f]+)\.xml$/)?.[1];
+      if (token) return reading ? await repliesFeed(env, origin, token) : methodNotAllowed('GET');
     } catch (e) {
       console.log(`error handling ${request.method} ${pathname}: ${(e as Error).stack}`);
       return new Response('Internal Server Error', { status: 500 });
@@ -67,8 +69,7 @@ export default {
     }
     ctx.waitUntil(
       (async () => {
-        await runSync(env);
-        await deliverDue(env);
+        await runSync(env, CRON_BUDGET_MS);
         await prune(env);
       })(),
     );

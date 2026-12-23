@@ -28,6 +28,7 @@
         {% else %}
           <a class="u-url" href="{{ post.url }}"><time class="dt-published" datetime="{{ post.datetime }}">{{ post.date_display }}</time></a>
         {% endif %}
+        {% if post.pinned %}<span class="pinned">&middot; pinned</span>{% endif %}
         <div class="e-content">
 {{ post.content_html }}
         </div>

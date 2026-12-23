@@ -1,16 +1,17 @@
 // POST /inbox. Verifies the HTTP signature, ignores activities it has seen
 // before, and handles the few that change state:
 //
-//   Follow (of us)        -> store the follower, reply with Accept
+//   Follow (of us)        -> store the follower, reply with Accept; the next
+//                            sync sends the posts if the server is new
 //   Undo (of a Follow)    -> remove the follower
-//   Delete (of an actor)  -> remove the follower and their comments
-//   Create, Update        -> a reply to a note is a comment (comments.ts)
-//   Delete (of a reply)   -> remove the comment
+//   Delete (of an actor)  -> remove the follower and their replies
+//   Create, Update        -> store a reply to a note (comments.ts)
+//   Delete (of a reply)   -> remove the reply
 //
 // Everything else (likes, boosts) is acknowledged and ignored.
 
 import { deleteComment, receiveReply } from './comments';
-import { deliverDue, queueForInbox } from './delivery';
+import { deliverDue, queue } from './delivery';
 import { VerifyError, fetchDocument, verifyRequest } from './httpsig';
 import { AS_CONTEXT, Env, Json, getSelf, idOf } from './types';
 
@@ -105,7 +106,7 @@ export async function inbox(request: Request, env: Env, ctx: ExecutionContext): 
           `INSERT INTO followers (actor, inbox, since) VALUES (?1, ?2, ?3)
            ON CONFLICT (actor) DO UPDATE SET inbox = ?2`,
         ).bind(signer, target, now),
-        ...queueForInbox(env, accept, personal, now),
+        ...queue(env, [accept], [{ activity: accept.id, inbox: personal }], now),
       ]);
       ctx.waitUntil(deliverDue(env));
       console.log(`inbox: ${signer} follows`);

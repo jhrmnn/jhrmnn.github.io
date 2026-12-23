@@ -33,12 +33,12 @@
     </div>
   </article>
 
-  {# Comments are replies on Bluesky or the Fediverse, shown once approved
+  {# Comments are the replies on Bluesky or the Fediverse that I liked there
      (worker/comments.ts). #}
   <section id="comments" data-comments="{{ post.comments_url }}">
     <aside class="follow">
       <form class="fediverse" data-uri="{{ post.note_url }}">
-        <p>Comment on <a href="{{ post.bluesky_url }}">Bluesky</a> or the Fediverse<span class="no-box"> (search for this page&rsquo;s address on your server)</span>{{ server_box('Reply') }}. Replies appear here once approved.
+        <p>Comment on <a href="{{ post.bluesky_url }}">Bluesky</a> or the Fediverse<span class="no-box"> (search for this page&rsquo;s address on your server)</span>{{ server_box('Reply') }}. Replies I like appear here.
       </form>
     </aside>
   </section>

@@ -2,10 +2,25 @@ import { createExecutionContext, createScheduledController, waitOnExecutionConte
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordKey } from '../bluesky';
 import { blueskyText, collectBluesky, htmlToText } from '../comments';
+import { deliverDue } from '../delivery';
 import worker from '../index';
 import { bytesToB64 } from '../keys';
 import type { Json } from '../types';
-import { ALICE, ALICE_KEY, DID, KeyPair, World, cavageRequest, post, resetDb, rows, rsaKeyPair } from './helpers';
+import {
+  ALICE,
+  ALICE_INBOX,
+  ALICE_KEY,
+  DID,
+  KeyPair,
+  SELF,
+  World,
+  cavageRequest,
+  post,
+  resetDb,
+  rows,
+  rsaKeyPair,
+  verifyOutbound,
+} from './helpers';
 
 const PUBLIC = 'https://www.w3.org/ns/activitystreams#Public';
 const TEAM = 'jan.cloudflareaccess.com';
@@ -80,13 +95,13 @@ async function getReview(token?: string): Promise<Response> {
   return call(new Request(REVIEW, { headers: { 'cf-access-jwt-assertion': token } }));
 }
 
-async function decide(id: string, status: string, opts: { version?: number; origin?: string } = {}): Promise<Response> {
+async function like(id: string, on = true, opts: { version?: number; origin?: string } = {}): Promise<Response> {
   const [row] = await rows<{ changed_at: number }>(`SELECT changed_at FROM comments WHERE id = '${id}'`);
   return call(new Request(REVIEW, {
     method: 'POST',
     redirect: 'manual',
     headers: { 'cf-access-jwt-assertion': await accessToken(), origin: opts.origin ?? 'https://ap.hrmnn.net' },
-    body: new URLSearchParams({ id, status, version: String(opts.version ?? row.changed_at) }),
+    body: new URLSearchParams({ id, like: on ? '1' : '0', version: String(opts.version ?? row.changed_at) }),
   }));
 }
 
@@ -96,14 +111,14 @@ async function shown(): Promise<Json[]> {
   return (await res.json<{ comments: Json[] }>()).comments;
 }
 
-const statuses = () => rows('SELECT id, status FROM comments ORDER BY id');
+const stored = () => rows('SELECT id, shown FROM comments ORDER BY id');
 
 describe('replies from the Fediverse', () => {
-  it('are shown once approved, and not before', async () => {
+  it('are shown once liked, which sends the author a signed Like', async () => {
     await deliver('Create', reply());
-    expect(await statuses()).toEqual([{ id: REPLY, status: 'pending' }]);
+    expect(await stored()).toEqual([{ id: REPLY, shown: 0 }]);
     expect(await shown()).toEqual([]);
-    expect((await decide(REPLY, 'approved')).status).toBe(303);
+    expect((await like(REPLY)).status).toBe(303);
     expect(await shown()).toEqual([{
       source: 'fediverse',
       name: 'Alice',
@@ -112,6 +127,42 @@ describe('replies from the Fediverse', () => {
       text: 'Nice & short',
       published: '2026-12-02T10:00:00.000Z',
     }]);
+    expect(world.sent).toHaveLength(1);
+    expect(world.sent[0].url).toBe(ALICE_INBOX);
+    expect(world.sent[0].body).toMatchObject({ type: 'Like', actor: SELF, object: REPLY });
+    expect(await verifyOutbound(world.sent[0], selfKeys.publicKey)).toBe(true);
+  });
+
+  it('are hidden when unliked, which takes the Like back', async () => {
+    await deliver('Create', reply());
+    await like(REPLY);
+    await like(REPLY, false);
+    expect(await shown()).toEqual([]);
+    const [sent, undo] = world.sent.map((s) => s.body);
+    expect(undo).toMatchObject({ type: 'Undo', actor: SELF, object: { id: sent.id, type: 'Like', object: REPLY } });
+    // Liking it again is a new Like: servers may remember that the old one is undone.
+    await like(REPLY);
+    expect(world.sent).toHaveLength(3);
+    expect(world.sent[2].body.id).not.toBe(sent.id);
+  });
+
+  it('never get a Like that is retried after it was taken back', async () => {
+    await deliver('Create', reply());
+    world.inboxStatus = () => 503;
+    await like(REPLY);
+    world.inboxStatus = () => 202;
+    await like(REPLY, false);
+    await world.env.DB.prepare('UPDATE deliveries SET next_at = 0').run();
+    await deliverDue(world.env);
+    expect(world.sent.map((s) => s.body.type)).toEqual(['Like', 'Undo']);
+  });
+
+  it('count for a note whatever the version of its Fediverse post', async () => {
+    const note = `${NOTE.note.id}-v2`;
+    world.setPosts([{ record: { ...NOTE.record, _activitypub: { note } }, note: { ...NOTE.note, id: note } }]);
+    await deliver('Create', reply({ inReplyTo: note }));
+    await like(REPLY);
+    expect(await shown()).toHaveLength(1);
   });
 
   it.each([
@@ -123,7 +174,7 @@ describe('replies from the Fediverse', () => {
     ['a reply without text', { content: '<p><a href="https://ap.hrmnn.net/">@janh</a></p>' }],
   ])('ignores %s', async (_, extra) => {
     await deliver('Create', reply(extra));
-    expect(await statuses()).toEqual([]);
+    expect(await stored()).toEqual([]);
   });
 
   it('only links the original on the author’s own server, over https', async () => {
@@ -134,29 +185,29 @@ describe('replies from the Fediverse', () => {
     }
   });
 
-  it('need approval again after an edit, unless they were rejected', async () => {
+  it('are hidden after an edit until confirmed, without a second Like', async () => {
     await deliver('Create', reply());
-    await decide(REPLY, 'approved');
+    await like(REPLY);
     await deliver('Update', reply()); // nothing changed
     expect(await shown()).toHaveLength(1);
     await deliver('Update', reply({ content: '<p>Buy now' }));
     expect(await shown()).toEqual([]);
-    expect(await statuses()).toEqual([{ id: REPLY, status: 'pending' }]);
-    await decide(REPLY, 'rejected');
-    await deliver('Update', reply({ content: '<p>Buy now!!' }));
-    expect(await statuses()).toEqual([{ id: REPLY, status: 'rejected' }]);
+    expect(await (await getReview()).text()).toContain('Edited since you liked it');
+    await like(REPLY);
+    expect((await shown())[0].text).toBe('Buy now');
+    expect(world.sent).toHaveLength(1);
   });
 
   it('go when deleted, made private, or with their account', async () => {
     await deliver('Create', reply());
     await deliver('Delete', { id: REPLY, type: 'Tombstone' });
-    expect(await statuses()).toEqual([]);
+    expect(await stored()).toEqual([]);
     await deliver('Create', reply());
     await deliver('Update', reply({ to: [] }));
-    expect(await statuses()).toEqual([]);
+    expect(await stored()).toEqual([]);
     await deliver('Create', reply());
     await deliver('Delete', ALICE);
-    expect(await statuses()).toEqual([]);
+    expect(await stored()).toEqual([]);
   });
 
   it('cannot be deleted or changed by someone else', async () => {
@@ -205,20 +256,22 @@ describe('replies from Bluesky', () => {
   });
 
   beforeEach(async () => {
-    uri = `at://${DID}/app.bsky.feed.post/${await recordKey(NOTE.record)}`;
-    world.appview.set(uri, { uri, author: { did: DID }, record: {} });
-    world.appview.set(REPLY_URI, bskyReply(REPLY_URI, uri));
+    const key = await recordKey(NOTE.record);
+    uri = `at://${DID}/app.bsky.feed.post/${key}`;
+    world.bluesky.posts.set(key, { text: 'First' });
+    world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri, { liked: true }));
   });
 
-  it('are collected by their own cron, without replies to replies', async () => {
+  it('are collected by their own cron if liked, without replies to replies', async () => {
     const nested = `at://${BOB}/app.bsky.feed.post/r2`;
-    world.appview.set(nested, bskyReply(nested, REPLY_URI));
+    const other = `at://${BOB}/app.bsky.feed.post/r3`;
+    world.replies.set(nested, bskyReply(nested, REPLY_URI, { liked: true }));
+    world.replies.set(other, bskyReply(other, uri));
     const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController({ cron: '30 * * * *' }), world.env, ctx);
+    await worker.scheduled(createScheduledController({ cron: '*/10 * * * *' }), world.env, ctx);
     await waitOnExecutionContext(ctx);
-    expect(await statuses()).toEqual([{ id: REPLY_URI, status: 'pending' }]);
-    await decide(REPLY_URI, 'approved');
-    await collectBluesky(world.env); // approval survives the next run
+    expect(await stored()).toEqual([{ id: REPLY_URI, shown: 1 }]);
+    expect(await collectBluesky(world.env)).toEqual({ added: 0, dropped: 0 });
     expect(await shown()).toEqual([{
       source: 'bluesky',
       name: 'Bob',
@@ -229,27 +282,40 @@ describe('replies from Bluesky', () => {
     }]);
   });
 
+  it('go when no longer liked', async () => {
+    await collectBluesky(world.env);
+    world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri));
+    expect(await collectBluesky(world.env)).toEqual({ added: 0, dropped: 1 });
+    expect(await shown()).toEqual([]);
+  });
+
   it('are left out if the author hides from people who are not signed in', async () => {
     const author = { did: BOB, handle: 'bob.example', labels: [{ val: '!no-unauthenticated' }] };
     await collectBluesky(world.env);
-    world.appview.set(REPLY_URI, bskyReply(REPLY_URI, uri, { author }));
-    expect(await collectBluesky(world.env)).toEqual({ replies: 0, deleted: 1 });
-    expect(await statuses()).toEqual([]);
+    world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri, { author, liked: true }));
+    expect(await collectBluesky(world.env)).toEqual({ added: 0, dropped: 1 });
   });
 
   it('go when deleted there, but not when merely left out of the thread', async () => {
     await collectBluesky(world.env);
-    world.appview.set(REPLY_URI, bskyReply(REPLY_URI, uri, { hidden: true }));
-    expect(await collectBluesky(world.env)).toEqual({ replies: 0, deleted: 0 });
-    world.appview.delete(REPLY_URI);
-    expect(await collectBluesky(world.env)).toEqual({ replies: 0, deleted: 1 });
+    world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri, { liked: true, leftOut: true }));
+    expect(await collectBluesky(world.env)).toEqual({ added: 0, dropped: 0 });
+    world.replies.delete(REPLY_URI);
+    expect(await collectBluesky(world.env)).toEqual({ added: 0, dropped: 1 });
+  });
+
+  it('stay as they are while Bluesky is down', async () => {
+    await collectBluesky(world.env);
+    world.bluesky.down = true;
+    await expect(collectBluesky(world.env)).rejects.toThrow();
+    expect(await shown()).toHaveLength(1);
   });
 });
 
-describe('reviewing', () => {
+describe('the page for liking', () => {
   beforeEach(() => deliver('Create', reply({ content: '<p>&lt;script&gt;alert(1)&lt;/script&gt;' })));
 
-  it('shows the comments, escaped', async () => {
+  it('shows the replies, escaped', async () => {
     const res = await getReview();
     expect(res.status).toBe(200);
     const page = await res.text();
@@ -269,21 +335,20 @@ describe('reviewing', () => {
   });
 
   it('refuses a form sent from another site', async () => {
-    expect((await decide(REPLY, 'approved', { origin: 'https://evil.example' })).status).toBe(403);
+    expect((await like(REPLY, true, { origin: 'https://evil.example' })).status).toBe(403);
     expect(await shown()).toEqual([]);
   });
 
-  it('does not approve a version that was edited in the meantime', async () => {
-    await decide(REPLY, 'approved', { version: 1 });
-    expect(await statuses()).toEqual([{ id: REPLY, status: 'pending' }]);
+  it('does not like a version that was edited in the meantime', async () => {
+    await like(REPLY, true, { version: 1 });
+    expect(await stored()).toEqual([{ id: REPLY, shown: 0 }]);
+    expect(world.sent).toEqual([]);
   });
 
-  it('has a feed of what is waiting, at a secret address', async () => {
-    const [feedUrl] = (await (await getReview()).text()).match(/https:\/\/ap\.hrmnn\.net\/pending\/\w+\.xml/)!;
+  it('has a feed of new replies, at a secret address', async () => {
+    const [feedUrl] = (await (await getReview()).text()).match(/https:\/\/ap\.hrmnn\.net\/replies\/\w+\.xml/)!;
     const xml = await (await call(new Request(feedUrl))).text();
     expect(xml).toContain('Alice (@alice@remote.example) on 2026-12-01-first');
-    expect((await call(new Request(`https://ap.hrmnn.net/pending/${'0'.repeat(64)}.xml`))).status).toBe(404);
-    await decide(REPLY, 'rejected');
-    expect(await (await call(new Request(feedUrl))).text()).not.toContain('<item>');
+    expect((await call(new Request(`https://ap.hrmnn.net/replies/${'0'.repeat(64)}.xml`))).status).toBe(404);
   });
 });
