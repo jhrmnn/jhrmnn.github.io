@@ -85,6 +85,11 @@ def note_id(segment, version=1):
     return f'{ACCOUNT_URL}/notes/{segment}' + (f'-v{version}' if version > 1 else '')
 
 
+def comments_url(segment):
+    """Where the Worker serves the comments shown on a post's page (worker/comments.ts)."""
+    return f'{ACCOUNT_URL}/comments/{segment}'
+
+
 def note(record):
     """The AS2 Note for a post record (a JSON Feed item, see posts.py). Its `id`
     is the Note URL the record links to (on ap.); `url` is the human page,

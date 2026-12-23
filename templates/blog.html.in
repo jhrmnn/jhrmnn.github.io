@@ -3,6 +3,7 @@
 {% set canonical = "https://hrmnn.net/notes/" %}
 {% set meta_description = "Notes by Jan Hermann." %}
 {% include "templates/_head.html" %}
+{% from "templates/_fediverse.html" import server_box, server_script %}
 
 <nav aria-label="Sections">
   <ul>
@@ -14,12 +15,8 @@
   <div class="h-feed">
     <h1 class="p-name">Notes</h1>
     <aside class="follow">
-      {# The box is remote follow, the way Mastodon does it: ask the visitor's
-         server for its "subscribe" page and open that for our actor. Left empty,
-         it goes to the server in the placeholder. Needs JavaScript, so it's
-         hidden without it. #}
-      <form id="follow" data-actor="{{ fediverse.actor }}">
-        <p>Follow <code>{{ fediverse.handle }}</code> on Mastodon or elsewhere on the Fediverse<span id="follow-box" hidden> <span>(your server: <input name="server" aria-label="Your server" placeholder="mastodon.social" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="url"> <button>Follow</button>)</span></span>, <a href="https://bsky.app/profile/{{ bluesky }}"><code>@{{ bluesky }}</code></a> on Bluesky, or via <a href="/notes/feed.xml">RSS</a>.
+      <form class="fediverse" data-uri="{{ fediverse.actor }}">
+        <p>Follow <code>{{ fediverse.handle }}</code> on Mastodon or elsewhere on the Fediverse{{ server_box('Follow') }}, <a href="https://bsky.app/profile/{{ bluesky }}"><code>@{{ bluesky }}</code></a> on Bluesky, or via <a href="/notes/feed.xml">RSS</a>.
       </form>
     </aside>
     <a class="p-author h-card u-author" href="/" hidden>Jan Hermann</a>
@@ -40,47 +37,6 @@
   </div>
 </main>
 
-<script type="module">
-  const form = document.getElementById('follow');
-  const input = form.elements.server;
-  document.getElementById('follow-box').hidden = false;
-  input.addEventListener('input', () => input.setCustomValidity(''));
-
-  // The server in what was typed: "example.org", "@me@example.org" or a URL.
-  const parseServer = (text) => {
-    try {
-      const t = text.trim();
-      const { host } = new URL(/^https?:\/\//i.test(t) ? t : `https://${t.replace(/^.*@/, '')}`);
-      return host.includes('.') ? host : null;
-    } catch (e) {
-      return null;
-    }
-  };
-
-  // The server's follow page as a URL template, from its WebFinger. Servers that
-  // don't say (or don't let us ask) get Mastodon's address.
-  const followTemplate = async (server) => {
-    try {
-      const url = `https://${server}/.well-known/webfinger?resource=${encodeURIComponent(`https://${server}`)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
-      const { links } = await res.json();
-      const { template } = links.find((l) => l.rel === 'http://ostatus.org/schema/1.0/subscribe');
-      if (template.startsWith('https://') && template.includes('{uri}')) return template;
-    } catch (e) {}
-    return `https://${server}/authorize_interaction?uri={uri}`;
-  };
-
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const server = parseServer(input.value.trim() || input.placeholder);
-    if (!server) {
-      input.setCustomValidity('Enter a server, e.g. mastodon.social');
-      input.reportValidity();
-      return;
-    }
-    const template = await followTemplate(server);
-    location.assign(template.replace('{uri}', () => encodeURIComponent(form.dataset.actor)));
-  });
-</script>
+{{ server_script() }}
 
 {% include "templates/_footer.html" %}

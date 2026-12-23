@@ -119,6 +119,7 @@ export class World {
   bluesky = {
     posts: new Map<string, Json>(),
     links: new Map<string, Json>(),
+    likes: new Map<string, Json>(),
     profile: new Map<string, Json>(),
     calls: [] as string[],
     refuse: '',
@@ -126,6 +127,8 @@ export class World {
     reactions: new Map<string, Json>(),
     hidden: new Set<string>(),
   };
+  // Replies to them on Bluesky, as in a thread: by URI, `liked` if we like them.
+  replies = new Map<string, Json>();
   env: Env;
 
   constructor(
@@ -156,6 +159,8 @@ export class World {
       body: {
         id: ALICE,
         type: 'Person',
+        preferredUsername: 'alice',
+        name: 'Alice',
         inbox: ALICE_INBOX,
         endpoints: { sharedInbox: REMOTE_SHARED_INBOX },
         publicKey: { id: ALICE_KEY, owner: ALICE, publicKeyPem: alice.publicPem },
@@ -189,10 +194,11 @@ export class World {
   }
 
   records(collection: string | null): Map<string, Json> {
-    const { posts, links, profile } = this.bluesky;
+    const { posts, links, likes, profile } = this.bluesky;
     const all: Record<string, Map<string, Json>> = {
       'app.bsky.feed.post': posts,
       'app.bsky.actor.link': links,
+      'app.bsky.feed.like': likes,
       'app.bsky.actor.profile': profile,
     };
     return all[collection ?? ''];
@@ -215,11 +221,19 @@ export class World {
   // Bluesky's own API: what it shows of the account.
   appview(url: URL): Response {
     if (this.bluesky.down) return new Response(null, { status: 503 });
+    const repliesTo = (uri: string) => [...this.replies.values()].filter((r) => r.record.reply.parent.uri === uri);
+    if (url.pathname.endsWith('getPostThread')) {
+      const replies = repliesTo(url.searchParams.get('uri')!)
+        .filter((r) => !r.leftOut)
+        .map(({ liked, ...post }) => ({ post, threadContext: liked ? { rootAuthorLike: `at://${DID}/app.bsky.feed.like/${liked}` } : {} }));
+      return Response.json({ thread: { replies: [...replies, { notFound: true }] } });
+    }
     if (url.pathname.endsWith('getPosts')) {
       const found = url.searchParams.getAll('uris').flatMap((uri) => {
+        if (this.replies.has(uri)) return [this.replies.get(uri)];
         const key = uri.split('/').pop()!;
         const value = this.bluesky.posts.get(key);
-        return value && !this.bluesky.hidden.has(key) ? [{ uri, cid: cidOf(value), likeCount: 0, ...this.bluesky.reactions.get(key) }] : [];
+        return value && !this.bluesky.hidden.has(key) ? [{ uri, cid: cidOf(value), likeCount: 0, replyCount: repliesTo(uri).length, ...this.bluesky.reactions.get(key) }] : [];
       });
       return Response.json({ posts: found });
     }
@@ -281,7 +295,7 @@ export class World {
 
 export async function resetDb(): Promise<void> {
   await testEnv.DB.batch(
-    ['followers', 'published', 'sent', 'activities', 'deliveries', 'seen', 'meta'].map((t) =>
+    ['followers', 'published', 'sent', 'activities', 'deliveries', 'seen', 'meta', 'comments'].map((t) =>
       testEnv.DB.prepare(`DELETE FROM ${t}`),
     ),
   );

@@ -165,24 +165,35 @@ async function list(env: Server, collection: string): Promise<Stored[]> {
   return found;
 }
 
+// The account's latest likes, newest first, and whether there are older ones.
+export async function recentLikes(env: Server): Promise<{ likes: Stored[]; more: boolean }> {
+  const query = new URLSearchParams({ repo: env.BLUESKY_DID, collection: 'app.bsky.feed.like', limit: '100' });
+  const page = await call(`${env.BLUESKY_PDS}/xrpc/com.atproto.repo.listRecords?${query}`);
+  return { likes: page.records, more: !!page.cursor };
+}
+
 export async function readAccount(env: Server): Promise<Account> {
   const [posts, links, profiles] = await Promise.all([POST, LINK, PROFILE].map((c) => list(env, c)));
   return { posts: posts.filter((p) => p.value[NOTE_URL]), links, profile: profiles[0] };
+}
+
+// Ask Bluesky's public API.
+export function appview(method: string, params: ConstructorParameters<typeof URLSearchParams>[0]): Promise<Json> {
+  return call(`${APPVIEW}/xrpc/${method}?${new URLSearchParams(params)}`);
 }
 
 // Posts as Bluesky shows them, by URI. One it doesn't have is left out.
 export async function shownPosts(uris: string[]): Promise<Map<string, Json>> {
   const shown = new Map<string, Json>();
   for (let i = 0; i < uris.length; i += 25) {
-    const query = new URLSearchParams(uris.slice(i, i + 25).map((uri) => ['uris', uri]));
-    const { posts } = await call(`${APPVIEW}/xrpc/app.bsky.feed.getPosts?${query}`);
+    const { posts } = await appview('app.bsky.feed.getPosts', uris.slice(i, i + 25).map((uri) => ['uris', uri]));
     for (const p of posts) shown.set(p.uri, p);
   }
   return shown;
 }
 
 export function shownProfile(did: string): Promise<Json> {
-  return call(`${APPVIEW}/xrpc/app.bsky.actor.getProfile?${new URLSearchParams({ actor: did })}`);
+  return appview('app.bsky.actor.getProfile', { actor: did });
 }
 
 export function hasReactions(shown: Json): boolean {

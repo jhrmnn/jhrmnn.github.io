@@ -34,7 +34,7 @@ notes: $(OUTDIR)/notes/index.html
 
 $(OUTDIR)/notes/index.html: posts.py activitypub.py personal.py render.py common.py $(POSTS) \
 		templates/post.html.in templates/blog.html.in \
-		templates/_head.html templates/_footer.html \
+		templates/_head.html templates/_footer.html templates/_fediverse.html \
 		styles.css $(BLDDIR)/favicon.png.b64 $(wildcard ap_public.pem) \
 		assets/profile-pic-web.png $(CTX) | $(OUTDIR)
 	./posts.py posts $(CTX) $(FLAGS) -o $(OUTDIR) --ap-out $(APDIR)
@@ -132,7 +132,7 @@ FORCE:
 
 dev:
 	printf '%s\n' render.py templates/index.html.in templates/_head.html templates/_footer.html $(wildcard data/*) templates/styles.css | entr make $(OUTDIR)/index.html & \
-	printf '%s\n' posts.py render.py templates/post.html.in templates/blog.html.in templates/_head.html templates/_footer.html templates/styles.css $(POSTS) | entr make $(OUTDIR)/notes/index.html & \
+	printf '%s\n' posts.py render.py templates/post.html.in templates/blog.html.in templates/_fediverse.html templates/_head.html templates/_footer.html templates/styles.css $(POSTS) | entr make $(OUTDIR)/notes/index.html & \
 	printf '%s\n' render.py templates/cv-academic.txt.in $(wildcard data/*) | entr make $(OUTDIR)/cv-academic.txt & \
 	printf '%s\n' render.py templates/cv-academic.tex.in $(wildcard data/*) | entr make $(OUTDIR)/cv-academic.pdf & \
 	printf '%s\n' render.py templates/cv.tex.in $(wildcard data/*) | entr make $(OUTDIR)/cv.pdf & \

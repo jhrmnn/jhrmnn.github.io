@@ -64,13 +64,12 @@ account in someone's bio does link to `ap.hrmnn.net/`, which redirects to the
 notes page. That page shows the handle and a "follow from your server" box
 (`templates/blog.html.in`).
 
-The Worker code (`worker/`) handles only what can't be static, both of them
-messages:
+The Worker code (`worker/`) handles only what can't be static:
 
 - **Receiving** (`POST /inbox`): verifies the HTTP signature (draft-cavage
   or RFC 9421), then handles `Follow` (store the follower, reply `Accept`),
-  `Undo` of a follow, and `Delete` of an account. Anything else (likes, boosts,
-  replies) is acknowledged and ignored.
+  `Undo` of a follow, `Delete` of an account, and replies to the notes (see
+  Comments below). Anything else (likes, boosts) is acknowledged and ignored.
 - **Sending**: after a deploy, *sync* compares the deployed post records
   (`feed.json`) and the profile (`actor`) with what each follower's server was
   sent, and queues what's missing there: a `Create` of the Note for a post it
@@ -89,6 +88,7 @@ messages:
   time, oldest first. This waits until the server has our `Accept`, since Mastodon drops posts
   from accounts nobody there follows.
 - **Mirroring to Bluesky** (`bluesky.ts`), see below.
+- **Comments** (`comments.ts`, `review.ts`), see below.
 
 What triggers sending: the `deploy` job runs in the GitHub environment
 `production`, so when it succeeds GitHub sends a `deployment_status` event. The
@@ -152,6 +152,51 @@ security → App passwords), signed in as `@jan.hrmnn.net`. Add it in the
 Cloudflare dashboard to `hrmnn-net-ap` as the secret `BLUESKY_APP_PASSWORD`. The
 next run then posts all notes. Revoking the app password turns it off; the CI job
 then fails as soon as something changes.
+
+## Comments
+
+People comment on a note by replying to it on Bluesky or from their own
+Fediverse server; each note's page links to both. **Liking a reply there shows it
+on the page**, as plain text with a link to the original. Unliking it takes it
+down.
+
+- **Bluesky**: like the reply in the app, as `@jan.hrmnn.net`. The like is stored
+  on the account's own server (`pds/`), which tells this Worker right away. This
+  Worker also goes through the replies once an hour, to find deleted ones and
+  whatever it missed.
+- **Fediverse**: `@janh` has no app, so <https://ap.hrmnn.net/review>, behind a
+  Cloudflare Access sign-in, lists the replies with a button that sends their
+  author a real Like. It also links a private RSS feed of new replies. A like
+  from another account, e.g. the work one, doesn't count: servers tell only the
+  author about it.
+- **What counts**: only public replies directly to a note, not replies to
+  replies, and nothing is passed on between the networks. Replies without text
+  are ignored, and so are Bluesky accounts that ask not to be shown to people who
+  aren't signed in.
+- **Changes**: a reply deleted at the source goes from the page too. One edited
+  on the Fediverse is hidden until confirmed on the review page.
+- **Showing**: a script on the note's page fetches
+  `ap.hrmnn.net/janh/comments/<note>`, so there's no build involved.
+
+For Bluesky, run the **Deploy PDS** workflow once (`pds/README.md`), after this Worker
+is deployed. Until then, likes there take up to an hour.
+
+For the Fediverse, add the sign-in; until then the page is closed, and replies wait.
+
+1. Cloudflare dashboard → Zero Trust → Access controls → Applications → create a
+   *self-hosted* application with the public hostname `ap.hrmnn.net` and the
+   path `review`. **Don't leave the path empty**: Access would then block the
+   whole host, and with it federation.
+2. Give it a policy that allows only your email address.
+3. Add two secrets to `hrmnn-net-ap`: `ACCESS_AUD`, the application's *Application
+   Audience (AUD) Tag* (under its additional settings), and `ACCESS_TEAM_DOMAIN`,
+   the Zero Trust team's `<team>.cloudflareaccess.com`.
+4. Open <https://ap.hrmnn.net/review>, sign in, and subscribe to the feed linked
+   at the bottom. Its address is derived from `GITHUB_WEBHOOK_SECRET`, so
+   changing that secret changes the address.
+
+The Worker checks the sign-in itself, so a mistake in the Access setup leaves the
+page closed, not open.
 
 ## Setup (one-time, in this order)
 
@@ -268,6 +313,8 @@ curl -s 'https://hrmnn.net/.well-known/webfinger?resource=acct:janh@hrmnn.net'
 curl -s 'https://ap.hrmnn.net/.well-known/webfinger?resource=acct:janh@hrmnn.net'
 curl -si https://ap.hrmnn.net/janh/actor | head -5   # content-type: application/activity+json
 curl -s https://ap.hrmnn.net/janh/followers          # {"totalItems":0,...}
+curl -s https://ap.hrmnn.net/janh/comments/2026-09-10-agent-virus  # {"comments":[]}
+curl -si https://ap.hrmnn.net/review | head -1       # 302 to the sign-in (403 before it's set up)
 curl -sI https://www.hrmnn.net/notes/ | grep -i location  # https://hrmnn.net/notes/
 ```
 
@@ -303,7 +350,12 @@ npx wrangler dev                        # the static site
   anyone there followed, since it already has that one.
 - A delivery that fails for 2.5 days is given up, and that server isn't sent it
   again.
-- Replies, likes and boosts aren't stored or shown on the site.
+- Other people's likes and boosts aren't stored or shown on the site.
+- `@janh` can like replies to the notes, but not answer them or like anything
+  else: do that from another account.
+- A note's page links its Bluesky post by a key derived from the note's date
+  (`recordKey`), so changing the date of a published note breaks that link and
+  the collecting of its Bluesky comments.
 - Outgoing requests are signed with draft-cavage only, which every server
   accepts. Incoming requests can use either format.
 - One run sends at most 40 deliveries, under Workers Free's 50 outbound requests

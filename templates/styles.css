@@ -375,7 +375,7 @@ tr.heading:not(:first-child) td {
 }
 
 /* Keep the label, box and button on one line where they fit. */
-#follow-box > span {
+.server-box > span {
     display: inline-block;
 }
 
@@ -407,4 +407,23 @@ tr.heading:not(:first-child) td {
     .h-feed .pinned {
         color: #999;
     }
+}
+
+#comments {
+    margin-top: 2.5em;
+}
+
+.comment {
+    margin-bottom: 1.4em;
+    /* Other people's text: keep its line breaks, and break long addresses. */
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.comment .postmeta {
+    margin: 0;
+}
+
+.comment p {
+    margin: 0.3em 0;
 }

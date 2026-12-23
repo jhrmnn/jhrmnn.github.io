@@ -4,10 +4,13 @@
 //   Follow (of us)        -> store the follower, reply with Accept; the next
 //                            sync sends the posts if the server is new
 //   Undo (of a Follow)    -> remove the follower
-//   Delete (of an actor)  -> remove the follower
+//   Delete (of an actor)  -> remove the follower and their replies
+//   Create, Update        -> store a reply to a note (comments.ts)
+//   Delete (of a reply)   -> remove the reply
 //
-// Everything else (likes, boosts, replies) is acknowledged and ignored.
+// Everything else (likes, boosts) is acknowledged and ignored.
 
+import { deleteComment, receiveReply } from './comments';
 import { deliverDue, queue } from './delivery';
 import { VerifyError, fetchDocument, verifyRequest } from './httpsig';
 import { AS_CONTEXT, Env, Json, getSelf, idOf } from './types';
@@ -16,6 +19,13 @@ const MAX_BODY_BYTES = 1 << 20;
 
 function accepted(): Response {
   return new Response(null, { status: 202 });
+}
+
+async function forget(env: Env, actor: string): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM followers WHERE actor = ?1').bind(actor),
+    env.DB.prepare('DELETE FROM comments WHERE author = ?1').bind(actor),
+  ]);
 }
 
 async function isGone(env: Env, actor: string): Promise<boolean> {
@@ -51,10 +61,10 @@ export async function inbox(request: Request, env: Env, ctx: ExecutionContext): 
     // A deleted account can't sign its own Delete verifiably: its key document
     // is gone. If the actor's own server confirms the account is gone (404/410
     // on the actor id itself, not on whatever keyId the request names), that's
-    // proof enough to forget the follower.
+    // proof enough to forget it.
     if (e instanceof VerifyError && activity.type === 'Delete' && actorId
         && idOf(activity.object) === actorId && (await isGone(env, actorId))) {
-      await env.DB.prepare('DELETE FROM followers WHERE actor = ?1').bind(actorId).run();
+      await forget(env, actorId);
       return accepted();
     }
     console.log(`inbox: rejected ${activity.type} from ${actorId}: ${(e as Error).message}`);
@@ -114,9 +124,15 @@ export async function inbox(request: Request, env: Env, ctx: ExecutionContext): 
     }
 
     case 'Delete': {
-      if (idOf(activity.object) === signer) {
-        await env.DB.prepare('DELETE FROM followers WHERE actor = ?1').bind(signer).run();
-      }
+      const object = idOf(activity.object);
+      if (object === signer) await forget(env, signer);
+      else if (object) await deleteComment(env, object, signer);
+      return accepted();
+    }
+
+    case 'Create':
+    case 'Update': {
+      await receiveReply(env, activity.object, signer, signerDoc);
       return accepted();
     }
 

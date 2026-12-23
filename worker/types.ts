@@ -8,6 +8,10 @@ export interface Env {
   BLUESKY_PDS: string;
   // Optional: without it, nothing is posted to Bluesky.
   BLUESKY_APP_PASSWORD?: string;
+  // Optional: the Cloudflare Access application in front of /review (its team's
+  // domain and its audience tag). Without them, the page is closed.
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
   // Optional: how many deliveries one run may send. The default stays under the
   // Workers Free limit of 50 outbound requests per invocation.
   DELIVERY_BATCH?: string;

@@ -45,5 +45,12 @@ new_sqlite_classes = ["SpaceDurableObject", "SpaceIndexDurableObject"]
 binding = "BLOBS"
 bucket_name = "hrmnn-net-pds-blobs"
 
+# Told when the account likes or unlikes something, since the replies it likes are
+# the comments on the notes (worker/comments.ts).
+[[services]]
+binding = "COMMENTS"
+service = "hrmnn-net-ap"
+entrypoint = "BlueskyLikes"
+
 [observability]
 enabled = true
