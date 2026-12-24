@@ -1,6 +1,16 @@
-// The button for notifications on the review page (worker/review.ts). An iPhone
-// only has them once the page is on the Home Screen, which the page says until
-// this finds otherwise.
+// What the review page (worker/review.ts) runs in the browser.
+
+// From the Home Screen of an iPhone, links to other sites would open inside the
+// app. With this prefix, which Apple doesn't document, iOS opens them in Safari.
+if (navigator.standalone) {
+  document.addEventListener('click', ({ target }) => {
+    const link = target.closest('a');
+    if (link?.protocol === 'https:' && link.origin !== location.origin) link.href = `x-safari-${link.href}`;
+  });
+}
+
+// The button for notifications. An iPhone only has them once the page is on the
+// Home Screen, which the page says until this finds otherwise.
 
 const box = document.getElementById('push');
 const button = box.querySelector('button');
