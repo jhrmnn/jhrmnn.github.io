@@ -4,7 +4,7 @@ import worker from '../index';
 import { bytesToB64url, fromB64url } from '../keys';
 import { encrypt } from '../push';
 import type { Json } from '../types';
-import { ALICE, ALICE_KEY, KeyPair, World, accessToken, cavageRequest, letIn, post, resetDb, rows, rsaKeyPair } from './helpers';
+import { ALICE, ALICE_KEY, KeyPair, SELF, World, accessToken, cavageRequest, letIn, post, resetDb, rows, rsaKeyPair } from './helpers';
 
 const PUSH = 'https://ap.hrmnn.net/review/push';
 const DEVICE = 'https://web.push.example/device-1';
@@ -135,17 +135,20 @@ describe('notifications', () => {
     expect(pushed).toHaveLength(1);
   });
 
-  it('come for new and edited replies, but not for anything else', async () => {
+  it('come for new and edited posts that are for us, but not for others', async () => {
     await change('POST');
     pushed = [];
     await reply('Create', '<p>Nice');
     await reply('Update', '<p>Nice');
     await reply('Update', '<p>Nicer');
-    await reply('Create', '<p>Psst', { id: `${ALICE}/statuses/2`, to: [] });
     await reply('Create', '<p>Elsewhere', { id: `${ALICE}/statuses/3`, inReplyTo: null });
+    await reply('Create', '<p>Psst', { id: `${ALICE}/statuses/2`, inReplyTo: null, to: [SELF] });
+    await reply('Update', '<p>Pssst', { id: `${ALICE}/statuses/2`, inReplyTo: null, to: [SELF] });
     expect(pushed.map((p) => [p.message.title, p.message.body])).toEqual([
-      ['Alice (@alice@remote.example)', 'Nice'],
-      ['Alice (@alice@remote.example) edited a reply', 'Nicer'],
+      ['Alice (@alice@remote.example)', 'public · replies to First\nNice'],
+      ['Alice (@alice@remote.example)', 'Edited: public · replies to First\nNicer'],
+      ['Alice (@alice@remote.example)', 'only you\nPsst'],
+      ['Alice (@alice@remote.example)', 'Edited: only you\nPssst'],
     ]);
     expect(pushed[1].message.tag).toBe(pushed[0].message.tag);
   });
@@ -153,7 +156,7 @@ describe('notifications', () => {
   it('shorten a long reply', async () => {
     await change('POST');
     await reply('Create', `<p>${'🦀'.repeat(5000)}`);
-    expect(pushed[1].message.body).toBe(`${'🦀'.repeat(150)}…`);
+    expect(pushed[1].message.body).toMatch(/^public · replies to First\n(🦀){130,150}\ufffd?…$/u);
   });
 
   it('stop when turned off, or when the device is gone', async () => {

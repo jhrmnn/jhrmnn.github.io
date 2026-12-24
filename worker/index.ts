@@ -6,7 +6,7 @@
 //   GET  /janh/followers        follower count                      (below)
 //   GET  /janh/comments/<slug>  the replies shown on a note's page  (comments.ts)
 //   GET  /janh/quotes/<id>      approval of a quote                 (quotes.ts)
-//   ...  /review                like replies, behind a sign-in      (review.ts)
+//   ...  /review                what arrived, behind a sign-in      (review.ts)
 //   ...  /review/push           turn notifications on or off        (push.ts)
 //   POST /hooks/github          deploy finished: announce changes   (github.ts)
 //

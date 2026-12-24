@@ -4,16 +4,16 @@
 //   Follow (of us)        -> store the follower, reply with Accept; the next
 //                            sync sends the posts if the server is new
 //   Undo (of a Follow)    -> remove the follower
-//   Delete (of an actor)  -> remove the follower, their replies and quotes
-//   Create, Update        -> store a reply to a note (comments.ts), and tell
+//   Delete (of an actor)  -> remove the follower, their posts and quotes
+//   Create, Update        -> store a post that's for us (posts.ts), and tell
 //                            our devices (push.ts)
 //   QuoteRequest          -> approve a quote of a note (quotes.ts)
-//   Delete (of a post)    -> remove the reply or quote
+//   Delete (of a post)    -> remove it
 //
 // Everything else (likes, boosts) is acknowledged and ignored.
 
-import { deleteComment, receiveReply } from './comments';
 import { deliverDue, queue } from './delivery';
+import { deletePost, receivePost } from './posts';
 import { notify } from './push';
 import { deleteQuote, receiveQuoteRequest } from './quotes';
 import { VerifyError, fetchDocument, verifyRequest } from './httpsig';
@@ -28,7 +28,7 @@ function accepted(): Response {
 async function forget(env: Env, actor: string): Promise<void> {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM followers WHERE actor = ?1').bind(actor),
-    env.DB.prepare('DELETE FROM comments WHERE author = ?1').bind(actor),
+    env.DB.prepare('DELETE FROM posts WHERE author = ?1').bind(actor),
     env.DB.prepare('DELETE FROM quotes WHERE author = ?1').bind(actor),
   ]);
 }
@@ -131,13 +131,13 @@ export async function inbox(request: Request, env: Env, ctx: ExecutionContext): 
     case 'Delete': {
       const object = idOf(activity.object);
       if (object === signer) await forget(env, signer);
-      else if (object) await Promise.all([deleteComment(env, object, signer), deleteQuote(env, object, signer)]);
+      else if (object) await Promise.all([deletePost, deleteQuote].map((f) => f(env, object, signer)));
       return accepted();
     }
 
     case 'Create':
     case 'Update': {
-      const news = await receiveReply(env, activity.object, signer, signerDoc);
+      const news = await receivePost(env, activity.object, signer, signerDoc);
       if (news) ctx.waitUntil(notify(env, news));
       return accepted();
     }
