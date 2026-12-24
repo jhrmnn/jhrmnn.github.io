@@ -3,8 +3,9 @@
 //
 // - The front page, since people who open the handle as a web address want the
 //   notes.
-// - When the account likes or unlikes something, the Worker behind the notes is
-//   told, since the replies it likes are shown there (worker/comments.ts).
+// - When the account likes or unlikes something, its latest likes are sent to the
+//   Worker behind the notes, since the replies it likes are shown there
+//   (worker/comments.ts).
 import pds from '@getcirrus/pds';
 
 export { AccountDurableObject, SpaceDurableObject, SpaceIndexDurableObject } from '@getcirrus/pds';
@@ -13,12 +14,22 @@ const HOME = 'https://hrmnn.net/notes/';
 const WRITES = /^\/xrpc\/com\.atproto\.repo\.(createRecord|putRecord|deleteRecord|applyWrites)$/;
 
 type Env = Parameters<typeof pds.fetch>[1] & {
-  COMMENTS: { changed(): Promise<void> }; // BlueskyLikes in worker/index.ts
+  DID: string;
+  COMMENTS: { changed(likes: unknown): Promise<void> }; // BlueskyLikes in worker/index.ts
 };
+
+// The account's latest likes, asked for here rather than over the network, where a
+// Worker can't reach itself.
+async function latestLikes(origin: string, env: Env, ctx: ExecutionContext): Promise<unknown> {
+  const query = new URLSearchParams({ repo: env.DID, collection: 'app.bsky.feed.like', limit: '100' });
+  const response = await pds.fetch(new Request(`${origin}/xrpc/com.atproto.repo.listRecords?${query}`), env, ctx);
+  if (!response.ok) throw new Error(`listRecords: ${response.status} ${await response.text()}`);
+  return response.json();
+}
 
 export default {
   async fetch(request, env, ctx) {
-    const { pathname } = new URL(request.url);
+    const { origin, pathname } = new URL(request.url);
     if (pathname === '/') return Response.redirect(HOME, 302);
     if (request.method !== 'POST' || !WRITES.test(pathname)) return pds.fetch(request, env, ctx);
 
@@ -27,7 +38,8 @@ export default {
     // Afterwards and on its own, so trouble there never affects the account.
     ctx.waitUntil(
       (async () => {
-        if ((await body).includes('app.bsky.feed.like') && response.ok) await env.COMMENTS.changed();
+        if (!(await body).includes('app.bsky.feed.like') || !response.ok) return;
+        await env.COMMENTS.changed(await latestLikes(origin, env, ctx));
       })().catch((e) => console.log(`comments: ${(e as Error).message}`)),
     );
     return response;

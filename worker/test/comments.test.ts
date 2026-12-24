@@ -284,7 +284,17 @@ describe('replies from Bluesky', () => {
 
   describe('when the account’s server says the likes changed', () => {
     const likeOf = (subject: string) => ({ subject: { uri: subject, cid: 'x' } });
-    const changed = () => likesChanged(world.env);
+    // What the server sends along. It can't be asked meanwhile, so nor can it here.
+    const changed = async () => {
+      const query = new URLSearchParams({ repo: world.env.BLUESKY_DID, collection: 'app.bsky.feed.like' });
+      const page = world.listRecords(new URL(`${world.env.BLUESKY_PDS}/xrpc/com.atproto.repo.listRecords?${query}`));
+      world.bluesky.busy = true;
+      try {
+        return await likesChanged(world.env, await page.json());
+      } finally {
+        world.bluesky.busy = false;
+      }
+    };
 
     // Bluesky itself doesn't know of the like yet.
     beforeEach(() => world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri)));

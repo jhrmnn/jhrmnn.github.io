@@ -18,7 +18,7 @@
 // change. Only Workers of this Cloudflare account can.
 
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { collectBluesky, comments, likesChanged } from './comments';
+import { type LikesPage, collectBluesky, comments, likesChanged } from './comments';
 import { prune } from './delivery';
 import { githubHook, runSync } from './github';
 import { inbox } from './inbox';
@@ -41,8 +41,8 @@ function methodNotAllowed(allow: string): Response {
 }
 
 export class BlueskyLikes extends WorkerEntrypoint<Env> {
-  async changed(): Promise<void> {
-    console.log(`likes: ${JSON.stringify(await likesChanged(this.env))}`);
+  async changed(likes: LikesPage): Promise<void> {
+    console.log(`likes: ${JSON.stringify(await likesChanged(this.env, likes))}`);
   }
 }
 

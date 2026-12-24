@@ -161,8 +161,8 @@ on the page**, as plain text with a link to the original. Unliking it takes it
 down.
 
 - **Bluesky**: like the reply in the app, as `@jan.hrmnn.net`. The like is stored
-  on the account's own server (`pds/`), which tells this Worker right away. This
-  Worker also goes through the replies once an hour, to find deleted ones and
+  on the account's own server (`pds/`), which sends its latest likes here
+  right away. This Worker also goes through the replies once an hour, to find deleted ones and
   whatever it missed.
 - **Fediverse**: `@janh` has no app, so <https://ap.hrmnn.net/review>, behind a
   Cloudflare Access sign-in, lists the replies with a button that sends their
