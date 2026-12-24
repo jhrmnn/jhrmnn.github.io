@@ -92,7 +92,7 @@ The Worker code (`worker/`) handles only what can't be static:
   time, oldest first. This waits until the server has our `Accept`, since Mastodon drops posts
   from accounts nobody there follows.
 - **Mirroring to Bluesky** (`bluesky.ts`), see below.
-- **Comments and messages** (`comments.ts`, `messages.ts`, `review.ts`, `push.ts`), see below.
+- **Comments and other posts** (`comments.ts`, `posts.ts`, `review.ts`, `push.ts`), see below.
 
 What triggers sending: the `deploy` job runs in the GitHub environment
 `production`, so when it succeeds GitHub sends a `deployment_status` event. The
@@ -168,29 +168,43 @@ down.
   on the account's own server (`pds/`), which sends its latest likes here
   right away. This Worker also goes through the replies once an hour, to find deleted ones and
   whatever it missed.
-- **Fediverse**: `@janh` has no app, so <https://ap.hrmnn.net/review>, behind a
-  Cloudflare Access sign-in, lists the replies with a button that sends their
-  author a real Like. New replies and messages can come as notifications, see below. A like
-  from another account, e.g. the work one, doesn't count: servers tell only the
-  author about it.
+- **Fediverse**: `@janh` has no app, so there's a page to like posts with, see
+  below. A like from another account, e.g. the work one, doesn't count: servers
+  tell only the author about it.
 - **What counts**: only public replies directly to a note, not replies to
   replies, and nothing is passed on between the networks. Replies without text
-  are ignored, and so are Bluesky accounts that ask not to be shown to people who
-  aren't signed in.
+  don't show, nor do those by Bluesky accounts that ask not to be shown to people
+  who aren't signed in.
 - **Changes**: a reply deleted at the source goes from the page too. One edited
-  on the Fediverse is hidden until confirmed on the review page.
-- **Messages**: private messages to `@janh`, followers-only replies to a note and
-  public posts that mention `@janh` (also replies to replies, since those usually
-  mention everyone in the thread) are only listed on the review page, until
-  removed there or by their author. They have their own table, so they can't end
-  up on the site, and can't be answered from here.
+  on the Fediverse is hidden until liked again.
 - **Showing**: a script on the note's page fetches
   `ap.hrmnn.net/janh/comments/<note>`, so there's no build involved.
 
 For Bluesky, run the **Deploy PDS** workflow once (`pds/README.md`), after this Worker
 is deployed. Until then, likes there take up to an hour.
 
-For the Fediverse, add the sign-in; until then the page is closed, and replies wait.
+### Posts from the Fediverse
+
+<https://ap.hrmnn.net/review>, behind a Cloudflare Access sign-in, lists the posts
+by others that are for `@janh`. The Fediverse has only one kind of post; what makes
+it a private message, a reply or a quote are its fields, and the page shows those:
+
+- **Who may see it** (`to`, `cc`): public, quiet public, followers only, or only the
+  people named, which is what Mastodon calls a private mention. None of it is
+  encrypted.
+- **What it's about** (`inReplyTo`, `quote`): the post it replies to or quotes.
+- **Whom it mentions** (`tag`).
+
+A post is for `@janh` if it's addressed to or mentions the account, or replies to
+or quotes a note. Replies to replies usually mention everyone in the thread. Any
+post can be liked, which sends its author a real Like, but only what counts as a
+comment then shows on the site (`isComment` in `comments.ts`).
+
+**Archive** only takes a post off the list; an edit by its author brings it back.
+Posts are kept in full, as they arrived, since servers send them only once. If their
+author deletes them, they're deleted here too. Posts can't be answered from the page.
+
+To set up the sign-in (until then the page is closed, and posts wait):
 
 1. Cloudflare dashboard → Zero Trust → Access controls → Applications → create a
    *self-hosted* application with the public hostname `ap.hrmnn.net` and the

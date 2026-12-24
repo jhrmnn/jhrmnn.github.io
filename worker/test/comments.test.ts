@@ -1,9 +1,10 @@
 import { createExecutionContext, createScheduledController, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordKey } from '../bluesky';
-import { blueskyText, collectBluesky, htmlToText, likesChanged } from '../comments';
+import { blueskyText, collectBluesky, likesChanged } from '../comments';
 import { deliverDue } from '../delivery';
 import worker, { BlueskyLikes } from '../index';
+import { htmlToText } from '../posts';
 import type { Json } from '../types';
 import {
   ALICE,
@@ -83,7 +84,7 @@ async function getReview(token?: string): Promise<Response> {
 }
 
 async function like(id: string, on = true, opts: { version?: number; origin?: string } = {}): Promise<Response> {
-  const [row] = await rows<{ changed_at: number }>(`SELECT changed_at FROM comments WHERE id = '${id}'`);
+  const [row] = await rows<{ changed_at: number }>(`SELECT changed_at FROM posts WHERE id = '${id}'`);
   return call(new Request(REVIEW, {
     method: 'POST',
     redirect: 'manual',
@@ -98,12 +99,12 @@ async function shown(): Promise<Json[]> {
   return (await res.json<{ comments: Json[] }>()).comments;
 }
 
-const stored = () => rows('SELECT id, shown FROM comments ORDER BY id');
+const stored = () => rows('SELECT id, liked FROM posts ORDER BY id');
 
 describe('replies from the Fediverse', () => {
   it('are shown once liked, which sends the author a signed Like', async () => {
     await deliver('Create', reply());
-    expect(await stored()).toEqual([{ id: REPLY, shown: 0 }]);
+    expect(await stored()).toEqual([{ id: REPLY, liked: 0 }]);
     expect(await shown()).toEqual([]);
     expect((await like(REPLY)).status).toBe(303);
     expect(await shown()).toEqual([{
@@ -154,11 +155,10 @@ describe('replies from the Fediverse', () => {
 
   it.each([
     ['a reply to a reply', { inReplyTo: REPLY }],
-    ['a post that is no reply', { inReplyTo: null }],
-    ['a private reply', { to: ['https://ap.hrmnn.net/janh/actor'] }],
+    ['a post that has nothing to do with us', { inReplyTo: null }],
+    ['a private post for someone else', { inReplyTo: null, to: ['https://remote.example/users/bob'] }],
     ['a reply by someone else', { attributedTo: 'https://remote.example/users/bob' }],
     ['a reply on another server', { id: 'https://elsewhere.example/1' }],
-    ['a reply without text', { content: '<p><a href="https://ap.hrmnn.net/">@janh</a></p>' }],
   ])('ignores %s', async (_, extra) => {
     await deliver('Create', reply(extra));
     expect(await stored()).toEqual([]);
@@ -168,7 +168,7 @@ describe('replies from the Fediverse', () => {
     for (const url of ['javascript:alert(1)', 'https://evil.example/', 'http://remote.example/1']) {
       await resetDb();
       await deliver('Create', reply({ url }));
-      expect(await rows('SELECT url FROM comments')).toEqual([{ url: REPLY }]);
+      expect(await rows('SELECT url FROM posts')).toEqual([{ url: REPLY }]);
     }
   });
 
@@ -190,19 +190,20 @@ describe('replies from the Fediverse', () => {
     await deliver('Delete', { id: REPLY, type: 'Tombstone' });
     expect(await stored()).toEqual([]);
     await deliver('Create', reply());
+    await like(REPLY);
+    expect(await shown()).toHaveLength(1);
     await deliver('Update', reply({ to: [] }));
-    expect(await stored()).toEqual([]);
-    await deliver('Create', reply());
+    expect(await shown()).toEqual([]);
     await deliver('Delete', ALICE);
     expect(await stored()).toEqual([]);
   });
 
   it('cannot be deleted or changed by someone else', async () => {
     await deliver('Create', reply());
-    await world.env.DB.prepare("UPDATE comments SET author = 'https://remote.example/users/bob'").run();
+    await world.env.DB.prepare("UPDATE posts SET author = 'https://remote.example/users/bob'").run();
     await deliver('Delete', REPLY);
     await deliver('Update', reply({ content: 'Changed' }));
-    expect(await rows('SELECT text FROM comments')).toEqual([{ text: 'Nice & short' }]);
+    expect(await rows('SELECT text FROM posts')).toEqual([{ text: 'Nice & short' }]);
   });
 });
 
@@ -257,7 +258,7 @@ describe('replies from Bluesky', () => {
     const ctx = createExecutionContext();
     await worker.scheduled(createScheduledController({ cron: '30 * * * *' }), world.env, ctx);
     await waitOnExecutionContext(ctx);
-    expect(await stored()).toEqual([{ id: REPLY_URI, shown: 1 }]);
+    expect(await stored()).toEqual([{ id: REPLY_URI, liked: 1 }]);
     expect(await collectBluesky(world.env)).toEqual({ added: 0, dropped: 0 });
     expect(await shown()).toEqual([{
       source: 'bluesky',
@@ -378,95 +379,140 @@ describe('the page for liking', () => {
 
   it('does not like a version that was edited in the meantime', async () => {
     await like(REPLY, true, { version: 1 });
-    expect(await stored()).toEqual([{ id: REPLY, shown: 0 }]);
+    expect(await stored()).toEqual([{ id: REPLY, liked: 0 }]);
     expect(world.sent).toEqual([]);
   });
 });
 
-describe('messages', () => {
+describe('posts of any kind', () => {
   const ID = `${ALICE}/statuses/9`;
-  const message = (extra: Json = {}) => reply({ id: ID, url: undefined, inReplyTo: null, content: '<p>@janh Psst &lt;b&gt;', to: [SELF], ...extra });
-  const messages = () => rows('SELECT text, private, note FROM messages');
+  const FOLLOWERS = `${ALICE}/followers`;
   const mention = { type: 'Mention', href: SELF, name: '@janh@hrmnn.net' };
-
-  const remove = async (version?: number) => {
-    const [row] = await rows<{ changed_at: number }>('SELECT changed_at FROM messages');
-    return call(new Request(REVIEW, {
+  const message = (extra: Json = {}) => reply({ id: ID, url: undefined, inReplyTo: null, content: '<p>@janh Psst &lt;b&gt;', to: [SELF], tag: [mention], ...extra });
+  const list = async (query = '') => (await call(new Request(REVIEW + query, { headers: { 'cf-access-jwt-assertion': await accessToken() } }))).text();
+  const facts = async () => (await list()).match(/<p class="facts">(.*)<\/p>/)?.[1].replace(/<[^>]*>/g, '');
+  const archive = async (on = true, version?: number, query = '') => {
+    const [row] = await rows<{ changed_at: number }>(`SELECT changed_at FROM posts WHERE id = '${ID}'`);
+    return call(new Request(REVIEW + query, {
       method: 'POST',
       redirect: 'manual',
       headers: { 'cf-access-jwt-assertion': await accessToken(), origin: 'https://ap.hrmnn.net' },
-      body: new URLSearchParams({ id: ID, remove: '1', version: String(version ?? row.changed_at) }),
+      body: new URLSearchParams({ id: ID, archive: on ? '1' : '0', version: String(version ?? row.changed_at) }),
     }));
   };
 
+  beforeEach(() => {
+    const alice = world.remote.get(ALICE)!;
+    world.remote.set(ALICE, { ...alice, body: { ...alice.body, followers: FOLLOWERS } });
+  });
+
   it.each([
-    ['a private message', {}, { private: 1, note: null }],
-    ['a followers-only reply to a note', { inReplyTo: NOTE.note.id, to: [`${ALICE}/followers`] }, { private: 1, note: NOTE.record.url }],
-    ['a public mention', { to: [PUBLIC], cc: [SELF] }, { private: 0, note: null }],
-    ['a public mention only by tag', { to: [PUBLIC], tag: mention }, { private: 0, note: null }],
-    ['a reply to a reply that mentions us', { inReplyTo: REPLY, to: [PUBLIC], tag: [mention] }, { private: 0, note: null }],
-  ])('include %s, which never shows on the site', async (_, extra, stored_) => {
+    ['only you · mentions you', {}],
+    ['only you and 2 others · mentions you', { to: [SELF, 'https://a.example/1'], cc: ['https://a.example/2'] }],
+    ['followers only · replies to First', { inReplyTo: NOTE.note.id, to: [FOLLOWERS], tag: [] }],
+    ['public · mentions you', { to: [PUBLIC], cc: [SELF, FOLLOWERS] }],
+    ['public · mentions you', { to: PUBLIC, tag: mention }],
+    ['public · replies to another post · mentions you', { inReplyTo: REPLY, to: [PUBLIC] }],
+    ['quiet public · replies to First', { inReplyTo: NOTE.note.id, to: [FOLLOWERS], cc: [PUBLIC], tag: [] }],
+    ['public · quotes First', { to: [PUBLIC], tag: [], quote: NOTE.note.id }],
+    ['public · quotes First', { to: [PUBLIC], tag: [], quoteUrl: NOTE.note.id }],
+    ['public · replies to another post · quotes First · mentions you', { to: [PUBLIC], inReplyTo: REPLY, quote: NOTE.note.id }],
+  ])('are listed as what they are: %s', async (expected, extra) => {
     await deliver('Create', message(extra));
-    expect(await messages()).toEqual([{ text: 'Psst <b>', ...stored_ }]);
-    expect(await stored()).toEqual([]);
+    expect(await facts()).toBe(expected);
+    expect(await list()).toContain('Psst &lt;b&gt;');
+  });
+
+  // The rule for the site, tried on every combination, each of them liked.
+  it('only show on the site if public and directly replying to a note', async () => {
+    const audiences: Record<string, Json> = {
+      public: { to: [PUBLIC], cc: [FOLLOWERS, SELF] },
+      unlisted: { to: [FOLLOWERS], cc: [PUBLIC, SELF] },
+      followers: { to: [FOLLOWERS], cc: [SELF] },
+      direct: { to: [SELF], cc: [] },
+      nobody: { to: [], cc: [] },
+    };
+    const parents: Record<string, unknown> = { note: NOTE.note.id, reply: REPLY, none: null };
+    const quotes: Record<string, unknown> = { note: NOTE.note.id, none: undefined };
+    for (const [a, audience] of Object.entries(audiences)) {
+      for (const [p, inReplyTo] of Object.entries(parents)) {
+        for (const [q, quote] of Object.entries(quotes)) {
+          const name = `${a}-${p}-${q}`;
+          const id = `${ALICE}/statuses/${name}`;
+          await deliver('Create', message({ ...audience, id, inReplyTo, quote, content: name }));
+          const html = (await list()).split('<article>').find((x) => x.includes(`value="${id}"`))!;
+          await like(id);
+          // The button says so beforehand.
+          expect([name, (await shown()).some((c) => c.text === name)]).toEqual([name, html.includes('show on the site')]);
+        }
+      }
+    }
+    expect(await rows('SELECT 1 FROM posts WHERE liked = 1')).toHaveLength(30);
+    expect((await shown()).map((c) => c.text).sort()).toEqual([
+      'public-note-none', 'public-note-note', 'unlisted-note-none', 'unlisted-note-note',
+    ]);
+  });
+
+  it('have to be liked again if they become public', async () => {
+    await deliver('Create', message({ inReplyTo: NOTE.note.id }));
+    await like(ID);
+    await deliver('Update', message({ inReplyTo: NOTE.note.id, to: [PUBLIC] }));
     expect(await shown()).toEqual([]);
-    const page = await (await getReview()).text();
-    expect(page).toContain('Psst &lt;b&gt;');
-    expect(page).not.toContain('name="like"');
-  });
-
-  it.each([
-    ['a public post that has nothing to do with us', { to: [PUBLIC] }],
-    ['a private one that is not for us', { to: ['https://remote.example/users/bob'] }],
-    ['one by someone else', { attributedTo: 'https://remote.example/users/bob' }],
-    ['one on another server', { id: 'https://elsewhere.example/1' }],
-  ])('leave out %s', async (_, extra) => {
-    await deliver('Create', message(extra));
-    expect(await messages()).toEqual([]);
-  });
-
-  it('list attachments, and do not need text', async () => {
-    await deliver('Create', message({ content: '', attachment: [{ url: 'https://remote.example/a.png' }, { url: 'javascript:alert(1)' }, null] }));
-    expect(await messages()).toMatchObject([{ text: '[attachment: https://remote.example/a.png]' }]);
-    await deliver('Update', message({ content: '' }));
-    expect(await messages()).toMatchObject([{ text: '(no text)' }]);
-  });
-
-  it('go when removed, but not if edited in the meantime', async () => {
-    await deliver('Create', message());
-    expect((await remove(1)).status).toBe(303);
-    expect(await messages()).toHaveLength(1);
-    expect((await remove()).status).toBe(303);
-    expect(await messages()).toEqual([]);
-    expect(world.sent).toEqual([]);
-    expect(await (await getReview()).text()).not.toContain('<h2>Messages');
-  });
-
-  it('go when deleted by their author, or with the account, but not by others', async () => {
-    await deliver('Create', message());
-    await world.env.DB.prepare("UPDATE messages SET author = 'https://remote.example/users/bob'").run();
-    await deliver('Delete', ID);
-    await deliver('Update', message({ content: 'Changed' }));
-    expect(await messages()).toMatchObject([{ text: 'Psst <b>' }]);
-    await world.env.DB.prepare('UPDATE messages SET author = ?1').bind(ALICE).run();
-    await deliver('Delete', ID);
-    expect(await messages()).toEqual([]);
-    await deliver('Create', message());
-    await deliver('Delete', ALICE);
-    expect(await messages()).toEqual([]);
-  });
-
-  it('and comments turn into each other when the audience changes', async () => {
-    const asReply = { inReplyTo: NOTE.note.id };
-    await deliver('Create', message({ ...asReply, to: [PUBLIC] }));
     await like(ID);
     expect(await shown()).toHaveLength(1);
-    await deliver('Update', message(asReply));
+    expect(world.sent.map((s) => s.body.type)).toEqual(['Like']);
+  });
+
+  it('are kept as they arrived, up to date', async () => {
+    const post = message({ conversation: 'tag:1' });
+    await deliver('Create', post);
+    await like(ID);
+    const raw = async () => JSON.parse((await rows<{ raw: string }>('SELECT raw FROM posts'))[0].raw);
+    expect(await raw()).toEqual(JSON.parse(JSON.stringify(post)));
+    await deliver('Update', { ...post, quoteAuthorization: 'x' });
+    expect(await raw()).toMatchObject({ quoteAuthorization: 'x' });
+    expect(await stored()).toEqual([{ id: ID, liked: 1 }]);
+  });
+
+  it('do not need text, and link their attachments', async () => {
+    const attachment = [{ url: 'https://remote.example/a.png', name: 'A <cat>' }, { url: 'javascript:alert(1)' }, null];
+    await deliver('Create', reply({ content: '', attachment }));
+    expect(await list()).toContain('<p>Attached: <a href="https://remote.example/a.png" rel="noreferrer">A &lt;cat&gt;</a></p>');
+    expect(await list()).toContain('(no text)');
+    await like(REPLY);
     expect(await shown()).toEqual([]);
+  });
+
+  it('that quote leave out the link meant for servers without quotes', async () => {
+    const content = '<p class="quote-inline">RE: <a href="https://hrmnn.net/notes/">x</a></p><p>Good one</p>';
+    await deliver('Create', message({ quote: NOTE.note.id, content }));
+    expect(await rows('SELECT text, quote FROM posts')).toEqual([{ text: 'Good one', quote: NOTE.record.url }]);
+  });
+
+  it('go to the archive and back, unless edited in the meantime', async () => {
+    await deliver('Create', message());
+    await archive(true, 1);
+    expect(await list()).toContain('Psst');
+    expect((await archive()).headers.get('location')).toBe(REVIEW);
+    expect(await list()).not.toContain('Psst');
+    expect(await list('?archived')).toContain('Psst');
+    expect((await archive(false, undefined, '?archived')).headers.get('location')).toBe(`${REVIEW}?archived`);
+    expect(await list()).toContain('Psst');
+    await archive();
+    await deliver('Update', message()); // nothing changed
+    expect(await list()).not.toContain('Psst');
+    await deliver('Update', message({ content: 'Pssst' }));
+    expect(await list()).toContain('Pssst');
+    expect(world.sent).toEqual([]);
+  });
+
+  it('stay on the site when archived, and go for good when deleted by their author', async () => {
+    await deliver('Create', message({ inReplyTo: NOTE.note.id, to: [PUBLIC] }));
+    await like(ID);
+    await archive();
+    expect(await shown()).toHaveLength(1);
+    await deliver('Delete', ID);
     expect(await stored()).toEqual([]);
-    expect(await messages()).toHaveLength(1);
-    await deliver('Update', message({ ...asReply, to: [PUBLIC] }));
-    expect(await messages()).toEqual([]);
-    expect(await stored()).toEqual([{ id: ID, shown: 0 }]);
+    expect(await shown()).toEqual([]);
   });
 });

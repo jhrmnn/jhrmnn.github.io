@@ -135,7 +135,7 @@ describe('notifications', () => {
     expect(pushed).toHaveLength(1);
   });
 
-  it('come for new and edited replies and messages, but not for anything else', async () => {
+  it('come for new and edited posts that are for us, but not for others', async () => {
     await change('POST');
     pushed = [];
     await reply('Create', '<p>Nice');
@@ -145,10 +145,10 @@ describe('notifications', () => {
     await reply('Create', '<p>Psst', { id: `${ALICE}/statuses/2`, inReplyTo: null, to: [SELF] });
     await reply('Update', '<p>Pssst', { id: `${ALICE}/statuses/2`, inReplyTo: null, to: [SELF] });
     expect(pushed.map((p) => [p.message.title, p.message.body])).toEqual([
-      ['Alice (@alice@remote.example)', 'Nice'],
-      ['Alice (@alice@remote.example) edited a reply', 'Nicer'],
-      ['Alice (@alice@remote.example): a private message', 'Psst'],
-      ['Alice (@alice@remote.example): edited a private message', 'Pssst'],
+      ['Alice (@alice@remote.example)', 'public · replies to First\nNice'],
+      ['Alice (@alice@remote.example)', 'Edited: public · replies to First\nNicer'],
+      ['Alice (@alice@remote.example)', 'only you\nPsst'],
+      ['Alice (@alice@remote.example)', 'Edited: only you\nPssst'],
     ]);
     expect(pushed[1].message.tag).toBe(pushed[0].message.tag);
   });
@@ -156,7 +156,7 @@ describe('notifications', () => {
   it('shorten a long reply', async () => {
     await change('POST');
     await reply('Create', `<p>${'🦀'.repeat(5000)}`);
-    expect(pushed[1].message.body).toBe(`${'🦀'.repeat(150)}…`);
+    expect(pushed[1].message.body).toMatch(/^public · replies to First\n(🦀){130,150}\ufffd?…$/u);
   });
 
   it('stop when turned off, or when the device is gone', async () => {

@@ -316,7 +316,7 @@ export async function accessToken(keys: KeyPair, claims: Json = {}, key = keys.p
 
 export async function resetDb(): Promise<void> {
   await testEnv.DB.batch(
-    ['followers', 'published', 'sent', 'activities', 'deliveries', 'seen', 'meta', 'comments', 'quotes', 'subscriptions', 'messages'].map((t) =>
+    ['followers', 'published', 'sent', 'activities', 'deliveries', 'seen', 'meta', 'posts', 'quotes', 'subscriptions'].map((t) =>
       testEnv.DB.prepare(`DELETE FROM ${t}`),
     ),
   );
