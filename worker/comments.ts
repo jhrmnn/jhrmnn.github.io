@@ -8,19 +8,20 @@
 //               (likesChanged). An hourly look at the threads (collectBluesky)
 //               finds deleted replies, and whatever was missed
 //
-// Only public, direct replies to a note count; replies to replies are ignored.
+// Only public, direct replies to a note count (for others, see messages.ts).
 // Nothing is passed on from one network to the other.
 //
 // What's stored is plain text, and what's shown is exactly what was liked: after
 // an edit, a reply is hidden until confirmed, and a changed name is ignored.
 
 import { type Stored, appview, recordKey, shownPosts } from './bluesky';
+import type { Post } from './messages';
 import type { Message } from './push';
-import { AS_PUBLIC, Env, Json, idOf, readAsset, sameHost } from './types';
+import { Env, Json, readAsset } from './types';
 
 const MAX_HTML = 20_000;
-const MAX_TEXT = 5_000;
-const MAX_NAME = 100;
+export const MAX_TEXT = 5_000;
+export const MAX_NAME = 100;
 
 export interface Comment {
   id: string;
@@ -38,7 +39,7 @@ export interface Comment {
 
 // ------------------------------------------------------------------- storing
 
-function clean(text: string, max: number): string {
+export function clean(text: string, max: number): string {
   const t = text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
   return t.length > max ? `${t.slice(0, max).toWellFormed()}…` : t.toWellFormed();
 }
@@ -93,48 +94,12 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
-const asList = (x: unknown): unknown[] => (Array.isArray(x) ? x : x === undefined ? [] : [x]);
-
-function isPublic(note: Json): boolean {
-  return [...asList(note.to), ...asList(note.cc)].some((a) => a === AS_PUBLIC || a === 'as:Public' || a === 'Public');
-}
-
-// A Create or Update of `object`, sent by `signer` (whose actor document is
-// `actor`; the signature is already checked). Returns the news, if there are any.
-export async function receiveReply(env: Env, object: unknown, signer: string, actor: Json): Promise<Message | undefined> {
-  const reply = object as Json | null;
-  if (!reply || typeof reply !== 'object' || reply.type !== 'Note' || typeof reply.content !== 'string') return;
-  if (idOf(reply.attributedTo) !== signer || !sameHost(reply.id, signer)) return;
-  // One that's no longer public is as good as deleted.
-  if (!isPublic(reply)) {
-    await deleteComment(env, reply.id, signer);
-    return;
-  }
-
-  const target = idOf(reply.inReplyTo);
-  const feed = await readAsset(env, '/feed.json');
-  const note = target && feed?.items?.find((r: Json) => r._activitypub?.note === target);
-  if (!note || typeof actor.inbox !== 'string' || !actor.inbox.startsWith('https://')) return;
-
-  const user = String(actor.preferredUsername ?? '');
-  const warning = typeof reply.summary === 'string' ? htmlToText(reply.summary) : '';
-  // Replies start by mentioning whom they reply to, which here is always us.
-  const body = htmlToText(reply.content).replace(/^@janh(@[\w.-]+)?(\s+|$)/i, '');
-  if (!body) return; // e.g. just a picture
-  const url = asList(reply.url).find((u) => sameHost(u, signer)) as string | undefined;
-  const comment: Comment = {
-    id: reply.id,
-    source: 'fediverse',
-    note: note.url,
-    author: signer,
-    name: String(actor.name ?? '') || user,
-    handle: `@${user}@${new URL(signer).host}`,
-    url: url ?? reply.id,
-    text: clean(warning ? `[${warning}]\n\n${body}` : body, MAX_TEXT),
-    published: Date.parse(reply.published),
-    inbox: actor.inbox,
-  };
-  const known = await env.DB.prepare('SELECT 1 FROM comments WHERE id = ?1').bind(reply.id).first();
+// A public reply to a note, new or edited (messages.ts). Returns the news, if
+// there are any.
+export async function receiveReply(env: Env, post: Post, note: string, inbox: unknown): Promise<Message | undefined> {
+  if (!post.text || typeof inbox !== 'string' || !inbox.startsWith('https://')) return;
+  const comment: Comment = { ...post, source: 'fediverse', note, inbox };
+  const known = await env.DB.prepare('SELECT 1 FROM comments WHERE id = ?1').bind(post.id).first();
   const stored = await env.DB.prepare(
     `INSERT INTO comments (${COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
      ON CONFLICT (id) DO UPDATE SET
@@ -142,9 +107,9 @@ export async function receiveReply(env: Env, object: unknown, signer: string, ac
      WHERE author = ?4 AND text <> ?8`,
   ).bind(...values(comment, Date.now())).run();
   if (stored.meta.changes === 0) return; // nothing new in it
-  console.log(`comments: ${reply.id} on ${note.url}`);
-  const who = `${clean(comment.name, MAX_NAME)} (${clean(comment.handle, MAX_NAME)})`;
-  return { id: reply.id, title: known ? `${who} edited a reply` : who, body: comment.text };
+  console.log(`comments: ${post.id} on ${note}`);
+  const who = `${post.name} (${post.handle})`;
+  return { id: post.id, title: known ? `${who} edited a reply` : who, body: post.text };
 }
 
 // ------------------------------------------------------------------- Bluesky

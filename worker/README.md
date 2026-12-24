@@ -92,7 +92,7 @@ The Worker code (`worker/`) handles only what can't be static:
   time, oldest first. This waits until the server has our `Accept`, since Mastodon drops posts
   from accounts nobody there follows.
 - **Mirroring to Bluesky** (`bluesky.ts`), see below.
-- **Comments** (`comments.ts`, `review.ts`, `push.ts`), see below.
+- **Comments and messages** (`comments.ts`, `messages.ts`, `review.ts`, `push.ts`), see below.
 
 What triggers sending: the `deploy` job runs in the GitHub environment
 `production`, so when it succeeds GitHub sends a `deployment_status` event. The
@@ -170,7 +170,7 @@ down.
   whatever it missed.
 - **Fediverse**: `@janh` has no app, so <https://ap.hrmnn.net/review>, behind a
   Cloudflare Access sign-in, lists the replies with a button that sends their
-  author a real Like. New replies can come as notifications, see below. A like
+  author a real Like. New replies and messages can come as notifications, see below. A like
   from another account, e.g. the work one, doesn't count: servers tell only the
   author about it.
 - **What counts**: only public replies directly to a note, not replies to
@@ -179,6 +179,11 @@ down.
   aren't signed in.
 - **Changes**: a reply deleted at the source goes from the page too. One edited
   on the Fediverse is hidden until confirmed on the review page.
+- **Messages**: private messages to `@janh`, followers-only replies to a note and
+  public posts that mention `@janh` (also replies to replies, since those usually
+  mention everyone in the thread) are only listed on the review page, until
+  removed there or by their author. They have their own table, so they can't end
+  up on the site, and can't be answered from here.
 - **Showing**: a script on the note's page fetches
   `ap.hrmnn.net/janh/comments/<note>`, so there's no build involved.
 

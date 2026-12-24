@@ -4,7 +4,7 @@ import worker from '../index';
 import { bytesToB64url, fromB64url } from '../keys';
 import { encrypt } from '../push';
 import type { Json } from '../types';
-import { ALICE, ALICE_KEY, KeyPair, World, accessToken, cavageRequest, letIn, post, resetDb, rows, rsaKeyPair } from './helpers';
+import { ALICE, ALICE_KEY, KeyPair, SELF, World, accessToken, cavageRequest, letIn, post, resetDb, rows, rsaKeyPair } from './helpers';
 
 const PUSH = 'https://ap.hrmnn.net/review/push';
 const DEVICE = 'https://web.push.example/device-1';
@@ -135,17 +135,20 @@ describe('notifications', () => {
     expect(pushed).toHaveLength(1);
   });
 
-  it('come for new and edited replies, but not for anything else', async () => {
+  it('come for new and edited replies and messages, but not for anything else', async () => {
     await change('POST');
     pushed = [];
     await reply('Create', '<p>Nice');
     await reply('Update', '<p>Nice');
     await reply('Update', '<p>Nicer');
-    await reply('Create', '<p>Psst', { id: `${ALICE}/statuses/2`, to: [] });
     await reply('Create', '<p>Elsewhere', { id: `${ALICE}/statuses/3`, inReplyTo: null });
+    await reply('Create', '<p>Psst', { id: `${ALICE}/statuses/2`, inReplyTo: null, to: [SELF] });
+    await reply('Update', '<p>Pssst', { id: `${ALICE}/statuses/2`, inReplyTo: null, to: [SELF] });
     expect(pushed.map((p) => [p.message.title, p.message.body])).toEqual([
       ['Alice (@alice@remote.example)', 'Nice'],
       ['Alice (@alice@remote.example) edited a reply', 'Nicer'],
+      ['Alice (@alice@remote.example): a private message', 'Psst'],
+      ['Alice (@alice@remote.example): edited a private message', 'Pssst'],
     ]);
     expect(pushed[1].message.tag).toBe(pushed[0].message.tag);
   });

@@ -382,3 +382,91 @@ describe('the page for liking', () => {
     expect(world.sent).toEqual([]);
   });
 });
+
+describe('messages', () => {
+  const ID = `${ALICE}/statuses/9`;
+  const message = (extra: Json = {}) => reply({ id: ID, url: undefined, inReplyTo: null, content: '<p>@janh Psst &lt;b&gt;', to: [SELF], ...extra });
+  const messages = () => rows('SELECT text, private, note FROM messages');
+  const mention = { type: 'Mention', href: SELF, name: '@janh@hrmnn.net' };
+
+  const remove = async (version?: number) => {
+    const [row] = await rows<{ changed_at: number }>('SELECT changed_at FROM messages');
+    return call(new Request(REVIEW, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'cf-access-jwt-assertion': await accessToken(), origin: 'https://ap.hrmnn.net' },
+      body: new URLSearchParams({ id: ID, remove: '1', version: String(version ?? row.changed_at) }),
+    }));
+  };
+
+  it.each([
+    ['a private message', {}, { private: 1, note: null }],
+    ['a followers-only reply to a note', { inReplyTo: NOTE.note.id, to: [`${ALICE}/followers`] }, { private: 1, note: NOTE.record.url }],
+    ['a public mention', { to: [PUBLIC], cc: [SELF] }, { private: 0, note: null }],
+    ['a public mention only by tag', { to: [PUBLIC], tag: mention }, { private: 0, note: null }],
+    ['a reply to a reply that mentions us', { inReplyTo: REPLY, to: [PUBLIC], tag: [mention] }, { private: 0, note: null }],
+  ])('include %s, which never shows on the site', async (_, extra, stored_) => {
+    await deliver('Create', message(extra));
+    expect(await messages()).toEqual([{ text: 'Psst <b>', ...stored_ }]);
+    expect(await stored()).toEqual([]);
+    expect(await shown()).toEqual([]);
+    const page = await (await getReview()).text();
+    expect(page).toContain('Psst &lt;b&gt;');
+    expect(page).not.toContain('name="like"');
+  });
+
+  it.each([
+    ['a public post that has nothing to do with us', { to: [PUBLIC] }],
+    ['a private one that is not for us', { to: ['https://remote.example/users/bob'] }],
+    ['one by someone else', { attributedTo: 'https://remote.example/users/bob' }],
+    ['one on another server', { id: 'https://elsewhere.example/1' }],
+  ])('leave out %s', async (_, extra) => {
+    await deliver('Create', message(extra));
+    expect(await messages()).toEqual([]);
+  });
+
+  it('list attachments, and do not need text', async () => {
+    await deliver('Create', message({ content: '', attachment: [{ url: 'https://remote.example/a.png' }, { url: 'javascript:alert(1)' }, null] }));
+    expect(await messages()).toMatchObject([{ text: '[attachment: https://remote.example/a.png]' }]);
+    await deliver('Update', message({ content: '' }));
+    expect(await messages()).toMatchObject([{ text: '(no text)' }]);
+  });
+
+  it('go when removed, but not if edited in the meantime', async () => {
+    await deliver('Create', message());
+    expect((await remove(1)).status).toBe(303);
+    expect(await messages()).toHaveLength(1);
+    expect((await remove()).status).toBe(303);
+    expect(await messages()).toEqual([]);
+    expect(world.sent).toEqual([]);
+    expect(await (await getReview()).text()).not.toContain('<h2>Messages');
+  });
+
+  it('go when deleted by their author, or with the account, but not by others', async () => {
+    await deliver('Create', message());
+    await world.env.DB.prepare("UPDATE messages SET author = 'https://remote.example/users/bob'").run();
+    await deliver('Delete', ID);
+    await deliver('Update', message({ content: 'Changed' }));
+    expect(await messages()).toMatchObject([{ text: 'Psst <b>' }]);
+    await world.env.DB.prepare('UPDATE messages SET author = ?1').bind(ALICE).run();
+    await deliver('Delete', ID);
+    expect(await messages()).toEqual([]);
+    await deliver('Create', message());
+    await deliver('Delete', ALICE);
+    expect(await messages()).toEqual([]);
+  });
+
+  it('and comments turn into each other when the audience changes', async () => {
+    const asReply = { inReplyTo: NOTE.note.id };
+    await deliver('Create', message({ ...asReply, to: [PUBLIC] }));
+    await like(ID);
+    expect(await shown()).toHaveLength(1);
+    await deliver('Update', message(asReply));
+    expect(await shown()).toEqual([]);
+    expect(await stored()).toEqual([]);
+    expect(await messages()).toHaveLength(1);
+    await deliver('Update', message({ ...asReply, to: [PUBLIC] }));
+    expect(await messages()).toEqual([]);
+    expect(await stored()).toEqual([{ id: ID, shown: 0 }]);
+  });
+});

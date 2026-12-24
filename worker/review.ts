@@ -1,8 +1,9 @@
-// Liking replies from the Fediverse as @janh, which also shows them on the site
-// (comments.ts). Replies on Bluesky are liked in its app instead.
+// What arrives for @janh on the Fediverse. Liking a reply also shows it on the site
+// (comments.ts); replies on Bluesky are liked in its app instead. Messages
+// (messages.ts) can only be read here, and removed.
 //
-//   GET  /review                  the replies, with buttons (behind Access)
-//   POST /review                  like or unlike one
+//   GET  /review                  the messages and replies, with buttons (behind Access)
+//   POST /review                  like or unlike a reply, or remove a message
 //   ...  /review/push             turn notifications on or off (push.ts)
 //
 // The page can be added to a phone's Home Screen, where it's an app that gets
@@ -12,14 +13,28 @@
 import { allowedByAccess } from './access';
 import type { Comment } from './comments';
 import { deliverDue, queue } from './delivery';
+import type { Post } from './messages';
 import { changeSubscription, pushKey } from './push';
 import { AS_CONTEXT, Env, Json, getSelf, readAsset } from './types';
 
 type Row = Comment & { inbox: string; like_id: string | null; shown: number; changed_at: number };
+type MessageRow = Post & { private: number; note: string | null; changed_at: number };
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => ESCAPES[c]);
 const slugOf = (note: string) => new URL(note).pathname.split('/').at(-2);
+
+// One of either, with the buttons for it.
+function article(p: Row | MessageRow, titles: Map<string, string>, buttons: string): string {
+  const on = p.note ? `\n· on <a href="${esc(p.note)}">${esc(titles.get(p.note) ?? slugOf(p.note))}</a>` : '';
+  const kind = 'private' in p ? ` · ${p.private ? 'private' : 'public'}` : '';
+  return `<article>
+<p><strong>${esc(p.name)}</strong> ${esc(p.handle)} · <a href="${esc(p.url)}" rel="noreferrer">${new Date(p.published).toISOString().slice(0, 10)}</a>${kind}${on}</p>
+<blockquote>${esc(p.text)}</blockquote>
+<form method="post"><input type="hidden" name="id" value="${esc(p.id)}"><input type="hidden" name="version" value="${p.changed_at}">
+${buttons}</form>
+</article>`;
+}
 
 function replyHtml(c: Row, titles: Map<string, string>): string {
   const button = (like: number, label: string) => `<button name="like" value="${like}">${label}</button>`;
@@ -28,18 +43,13 @@ function replyHtml(c: Row, titles: Map<string, string>): string {
     : c.like_id
       ? `${button(1, 'Show again')} ${button(0, 'Unlike')} ♥ Edited since you liked it, so not shown`
       : button(1, '♥ Like');
-  return `<article>
-<p><strong>${esc(c.name)}</strong> ${esc(c.handle)} · <a href="${esc(c.url)}" rel="noreferrer">${new Date(c.published).toISOString().slice(0, 10)}</a>
-· on <a href="${esc(c.note)}">${esc(titles.get(c.note) ?? slugOf(c.note))}</a></p>
-<blockquote>${esc(c.text)}</blockquote>
-<form method="post"><input type="hidden" name="id" value="${esc(c.id)}"><input type="hidden" name="version" value="${c.changed_at}">
-${actions}</form>
-</article>`;
+  return article(c, titles, actions);
 }
 
 async function reviewPage(env: Env): Promise<Response> {
-  const [{ results }, feed, key] = await Promise.all([
+  const [replies, messages, feed, key] = await Promise.all([
     env.DB.prepare("SELECT * FROM comments WHERE source = 'fediverse' ORDER BY changed_at DESC LIMIT 200").all<Row>(),
+    env.DB.prepare('SELECT * FROM messages ORDER BY changed_at DESC LIMIT 200').all<MessageRow>(),
     readAsset(env, '/feed.json'),
     pushKey(env),
   ]);
@@ -48,7 +58,7 @@ async function reviewPage(env: Env): Promise<Response> {
   );
   const html = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Replies · hrmnn.net</title>
+<title>Fediverse · hrmnn.net</title>
 <link rel="manifest" href="/review.webmanifest">
 <link rel="apple-touch-icon" href="/janh/profile-pic-web.png">
 <script type="module" src="/review.js"></script>
@@ -60,10 +70,14 @@ article p { margin: 0 }
 blockquote { white-space: pre-wrap; margin: .5em 0; padding-left: 1em; border-left: 2px solid #999 }
 button { font: inherit; padding: .3em 1em }
 </style>
-<h1>Replies on the Fediverse</h1>
-<p>Liking one as @janh also shows it under the note. Like replies on Bluesky in its app.</p>
+<h1>@janh on the Fediverse</h1>
 <p id="push" data-key="${key}"><button hidden></button> <span>To get notifications on an iPhone, add this page to the Home Screen and open it from there.</span></p>
-${results.map((c) => replyHtml(c, titles)).join('\n') || '<p>None yet.</p>'}
+${messages.results.length > 0 ? `<h2>Messages</h2>
+<p>Private messages and mentions. They’re never shown on the site, and can’t be answered from here.</p>
+${messages.results.map((m) => article(m, titles, '<button name="remove" value="1">Remove</button>')).join('\n')}` : ''}
+<h2>Replies to notes</h2>
+<p>Liking one also shows it under the note. Like replies on Bluesky in its app.</p>
+${replies.results.map((c) => replyHtml(c, titles)).join('\n') || '<p>None yet.</p>'}
 `;
   return new Response(html, {
     headers: {
@@ -117,16 +131,22 @@ export async function review(request: Request, env: Env, ctx: ExecutionContext):
   if (request.headers.get('origin') !== origin) return new Response('Forbidden', { status: 403 });
   if (pathname === '/review/push') return changeSubscription(request, env);
   const form = await request.formData();
+  const back = new Response(null, { status: 303, headers: { location: `${origin}/review` } });
+  // Only the version that was on the page: if the post was edited since,
+  // nothing happens and the page comes back with the new text.
+  const version = [String(form.get('id')), Number(form.get('version'))];
+  if (form.get('remove') === '1') {
+    await env.DB.prepare('DELETE FROM messages WHERE id = ?1 AND changed_at = ?2').bind(...version).run();
+    return back;
+  }
   const wanted = String(form.get('like'));
   if (wanted !== '0' && wanted !== '1') return new Response('Bad Request', { status: 400 });
-  // Only the version that was on the page: if the reply was edited since,
-  // nothing happens and the page comes back with the new text.
   const c = await env.DB.prepare("SELECT * FROM comments WHERE id = ?1 AND changed_at = ?2 AND source = 'fediverse'")
-    .bind(String(form.get('id')), Number(form.get('version'))).first<Row>();
+    .bind(...version).first<Row>();
   const statements = c ? await (wanted === '1' ? like : unlike)(env, c, Date.now()) : [];
   if (statements.length > 0) {
     await env.DB.batch(statements);
     ctx.waitUntil(deliverDue(env));
   }
-  return new Response(null, { status: 303, headers: { location: `${origin}/review` } });
+  return back;
 }
