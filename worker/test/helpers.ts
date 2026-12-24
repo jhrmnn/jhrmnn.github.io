@@ -5,6 +5,7 @@ import { env as testEnv } from 'cloudflare:test';
 import { vi } from 'vitest';
 import { clearKeyCache } from '../httpsig';
 import { bytesToB64, bytesToB64url } from '../keys';
+import { run } from '../sender';
 import { ACTOR_PATH, type Env, type Json } from '../types';
 
 export const SELF = 'https://ap.hrmnn.net/janh/actor';
@@ -15,7 +16,7 @@ export const REMOTE_SHARED_INBOX = 'https://remote.example/inbox';
 export const DID = 'did:web:jan.hrmnn.net';
 export const PDS = 'https://jan.hrmnn.net';
 export const APP_PASSWORD = 'abcd-efgh-ijkl-mnop';
-export const WEBHOOK_SECRET = 'test-webhook-secret';
+export const CI_RUN = '123';
 
 const RSA = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const;
 
@@ -128,7 +129,7 @@ export class World {
     reactions: new Map<string, Json>(),
     hidden: new Set<string>(),
   };
-  // Replies to them on Bluesky, as in a thread: by URI, `liked` if we like them.
+  // Replies to them on Bluesky, by URI.
   replies = new Map<string, Json>();
   env: Env;
 
@@ -146,7 +147,14 @@ export class World {
       } as unknown as Fetcher,
       DB: testEnv.DB,
       AP_PRIVATE_KEY: self.privatePem,
-      GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET,
+      // Runs right away. The real one is tested in sender.test.ts.
+      SENDER: {
+        getByName: () => ({
+          wake: async () => void (await run(this.env)),
+          deployed: async (ciRun: string) => ciRun === CI_RUN && !!(await run(this.env)),
+        }),
+      } as unknown as Env['SENDER'],
+      VERSION: { id: 'v', tag: CI_RUN, timestamp: '' },
       BLUESKY_DID: DID,
       BLUESKY_PDS: PDS,
       CREATE_GAP_MS: '0',
@@ -224,12 +232,6 @@ export class World {
   appview(url: URL): Response {
     if (this.bluesky.down) return new Response(null, { status: 503 });
     const repliesTo = (uri: string) => [...this.replies.values()].filter((r) => r.record.reply.parent.uri === uri);
-    if (url.pathname.endsWith('getPostThread')) {
-      const replies = repliesTo(url.searchParams.get('uri')!)
-        .filter((r) => !r.leftOut)
-        .map(({ liked, ...post }) => ({ post, threadContext: liked ? { rootAuthorLike: `at://${DID}/app.bsky.feed.like/${liked}` } : {} }));
-      return Response.json({ thread: { replies: [...replies, { notFound: true }] } });
-    }
     if (url.pathname.endsWith('getPosts')) {
       const found = url.searchParams.getAll('uris').flatMap((uri) => {
         if (this.replies.has(uri)) return [this.replies.get(uri)];
@@ -306,9 +308,13 @@ export async function letIn(world: World, keys: KeyPair): Promise<void> {
   world.remote.set(`https://${TEAM}/cdn-cgi/access/certs`, { status: 200, body: { keys: [{ ...jwk, kid: 'k1' }] } });
 }
 
-export async function accessToken(keys: KeyPair, claims: Json = {}, key = keys.privateKey): Promise<string> {
+export function accessToken(keys: KeyPair, claims: Json = {}, key = keys.privateKey): Promise<string> {
+  return signToken({ iss: `https://${TEAM}`, aud: [AUD], ...claims }, key);
+}
+
+export async function signToken(claims: Json, key: CryptoKey): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
-  const body = { iss: `https://${TEAM}`, aud: [AUD], exp: now + 60, nbf: now, ...claims };
+  const body = { exp: now + 60, nbf: now, ...claims };
   const part = (x: Json) => bytesToB64url(new TextEncoder().encode(JSON.stringify(x)));
   const signed = `${part({ alg: 'RS256', kid: 'k1' })}.${part(body)}`;
   return `${signed}.${bytesToB64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(signed)))}`;

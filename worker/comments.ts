@@ -5,15 +5,15 @@
 //               (review.ts), which lists everything that arrives (posts.ts)
 //   Bluesky     liked in the app, as @jan.hrmnn.net, and only those are kept. The
 //               account's own server (pds/) sends its likes when they change
-//               (likesChanged). An hourly look at the threads (collectBluesky)
-//               finds deleted replies, and whatever was missed
+//               (likesChanged). Whether the replies are still there is checked when
+//               a note's comments are read (withdrawn)
 //
 // Nothing is passed on from one network to the other.
 //
 // What's stored is plain text, and what's shown is exactly what was liked: after
 // an edit, a reply is hidden until confirmed, and a changed name is ignored.
 
-import { type Stored, appview, recordKey, shownPosts } from './bluesky';
+import { type Stored, recordKey, shownPosts } from './bluesky';
 import { type Post, clean, insertPost } from './posts';
 import { Env, Json, readAsset } from './types';
 
@@ -28,7 +28,8 @@ export function isComment(p: Pick<Post, 'audience' | 'reply_to' | 'text'>): bool
 
 // ------------------------------------------------------------------- Bluesky
 
-const MAX_THREADS = 40; // per run, under Workers Free's 50 outbound requests
+const LATEST = 100; // how many likes are looked at for new comments
+const CHECK_TIMEOUT_MS = 3000; // while somebody waits for the page
 
 // Accounts can ask not to be shown to people who aren't signed in.
 function mayShow(post: Json): boolean {
@@ -108,7 +109,7 @@ async function apply(env: Env, added: Post[], dropped: string[]): Promise<LikesR
 }
 
 // The account's latest likes, newest first, as its server's listRecords returns
-// them. There's a cursor if there are older ones.
+// them, but all in one page. There's a cursor if that would be too many.
 export interface LikesPage {
   records: Stored[];
   cursor?: string;
@@ -123,46 +124,26 @@ export async function likesChanged(env: Env, { records: likes, cursor }: LikesPa
   const [pages, kept] = await Promise.all([mirroredNotes(env), keptFromBluesky(env)]);
   const likeOf = new Map(likes.map((l) => [l.value.subject.uri as string, l.uri]));
 
-  const posts = await shownPosts([...likeOf.keys()].filter((uri) => !kept.has(uri)));
+  const posts = await shownPosts([...likeOf.keys()].slice(0, LATEST).filter((uri) => !kept.has(uri)));
   const added = [...posts.values()].flatMap((p) => toComment(p, likeOf.get(p.uri)!, pages) ?? []);
-  // A like that's older than these may still be there (URIs sort by date), which
-  // the hourly run finds out.
+  // A like that's older than these may still be there (URIs sort by date).
   const oldest = cursor ? likes.at(-1)!.uri : '';
   const dropped = [...kept].filter(([uri, like]) => !likeOf.has(uri) && like >= oldest).map(([uri]) => uri);
   return apply(env, added, dropped);
 }
 
-// Go through the replies to all notes: keep those we like, and drop those that
-// were deleted or that we no longer like. The account wrote the post at the root
-// of the thread, so Bluesky marks what it liked with `rootAuthorLike`.
-export async function collectBluesky(env: Env): Promise<LikesReport> {
-  const [pages, kept] = await Promise.all([mirroredNotes(env), keptFromBluesky(env)]);
-  const inThread = new Map<string, Post | undefined>(); // by URI, if to be shown
-
-  const replied = [...(await shownPosts([...pages.keys()])).values()].filter((p) => p.replyCount > 0);
-  if (replied.length > MAX_THREADS) console.log(`comments: only checking ${MAX_THREADS} of ${replied.length} threads`);
-  for (const { uri } of replied.slice(0, MAX_THREADS)) {
-    const { thread } = await appview('app.bsky.feed.getPostThread', { uri, depth: '1', parentHeight: '0' });
-    for (const { post, threadContext } of thread.replies ?? []) {
-      // Blocked and deleted replies come without a post.
-      if (!post) continue;
-      const like = threadContext?.rootAuthorLike;
-      inThread.set(post.uri, like && toComment(post, like, pages));
-    }
+// Which of these comments their author has deleted, or no longer wants shown to
+// everyone. Bluesky doesn't tell us, so it's asked when somebody reads them, at most
+// once a minute. If it doesn't answer soon, they stay as they are.
+async function withdrawn(comments: Post[]): Promise<string[]> {
+  const ids = comments.filter((c) => c.source === 'bluesky').map((c) => c.id);
+  try {
+    const there = await shownPosts(ids, { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS), cf: { cacheTtl: 60, cacheEverything: true } });
+    return ids.filter((id) => !there.has(id) || !mayShow(there.get(id)!));
+  } catch (e) {
+    console.log(`comments: ${(e as Error).message}`);
+    return [];
   }
-
-  // A thread can leave out a reply for other reasons, so ask for it by name
-  // before taking it as deleted.
-  const there = await shownPosts([...kept.keys()].filter((id) => !inThread.has(id)));
-  const stays = (id: string) => {
-    const post = there.get(id);
-    return inThread.has(id) ? !!inThread.get(id) : !!post && mayShow(post);
-  };
-  return apply(
-    env,
-    [...inThread.values()].filter((c) => c !== undefined).filter((c) => !kept.has(c.id)),
-    [...kept.keys()].filter((id) => !stays(id)),
-  );
 }
 
 // ------------------------------------------------------------------- showing
@@ -172,7 +153,9 @@ export async function collectBluesky(env: Env): Promise<LikesReport> {
 export async function comments(env: Env, slug: string): Promise<Response> {
   const { results } = await env.DB.prepare('SELECT * FROM posts WHERE reply_to = ?1 AND liked = 1 ORDER BY published')
     .bind(`${NOTES}${slug}/`).all<Post>();
-  const shown = results.filter(isComment).map(({ source, name, handle, url, text, published }) => (
+  const gone = await withdrawn(results);
+  if (gone.length > 0) await apply(env, [], gone);
+  const shown = results.filter((c) => isComment(c) && !gone.includes(c.id)).map(({ source, name, handle, url, text, published }) => (
     { source, name, handle, url, text, published: new Date(published).toISOString() }
   ));
   return Response.json(

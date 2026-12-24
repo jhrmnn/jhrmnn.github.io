@@ -22,8 +22,8 @@
 // something twice harmless.
 //
 // The Note itself (/janh/notes/<post>) is only read when it has to be sent.
-// Sync takes no input and is idempotent, so it's safe to run on every deploy
-// webhook and again from the cron: running it twice queues nothing new.
+// Sync takes no input and is idempotent, so it's safe to run whenever there's
+// anything to send (sender.ts): running it twice queues nothing new.
 
 import { queue } from './delivery';
 import { sha256, toHex } from './keys';
@@ -49,6 +49,21 @@ interface Missing {
   id: string; // the ActivityPub object's
   version: string;
   had: string | null; // the version it was sent last
+}
+
+const UNANSWERED = `SELECT inbox FROM deliveries WHERE activity LIKE '%#accepts/%'`;
+const hostsOf = (rows: unknown[]) => new Set((rows as { inbox: string }[]).map((r) => new URL(r.inbox).host));
+
+// When the next new follower's server can be sent the posts, if there is one. Those
+// still waiting for our Accept don't count: its delivery is due before that.
+export async function nextNewServer(env: Env): Promise<number | null> {
+  const [fresh, unanswered] = await env.DB.batch([
+    env.DB.prepare('SELECT inbox, min(since) AS since FROM followers WHERE inbox NOT IN (SELECT inbox FROM sent) GROUP BY inbox'),
+    env.DB.prepare(UNANSWERED),
+  ]);
+  const accepting = hostsOf(unanswered.results);
+  const ready = (fresh.results as { inbox: string; since: number }[]).filter((r) => !accepting.has(new URL(r.inbox).host));
+  return ready.length > 0 ? Math.min(...ready.map((r) => r.since)) + SETTLE_MS : null;
 }
 
 async function hashOf(obj: unknown): Promise<string> {
@@ -99,11 +114,11 @@ export async function sync(env: Env): Promise<SyncReport> {
        LEFT JOIN sent s ON s.inbox = f.inbox AND s.id = p.id
        WHERE s.version IS NOT p.version`,
     ).bind(CHANNEL, DELETED),
-    env.DB.prepare(`SELECT inbox FROM deliveries WHERE activity LIKE '%#accepts/%'`),
+    env.DB.prepare(UNANSWERED),
   ]);
   const rank = (m: Missing) => order.get(m.id) ?? 0; // removed ones first
   const missing = (results[3].results as Missing[]).sort((a, b) => (rank(a) < rank(b) ? -1 : 1));
-  const accepting = new Set((results[4].results as { inbox: string }[]).map((r) => new URL(r.inbox).host));
+  const accepting = hostsOf(results[4].results);
 
   const activities = new Map<string, Json>();
   const deliveries: { activity: string; inbox: string }[] = [];
@@ -116,7 +131,7 @@ export async function sync(env: Env): Promise<SyncReport> {
 
   const objects = new Map<string, Json | null>([[self.actor, actor]]);
   for (const { inbox, since, known, id, version, had } of missing) {
-    // Not before the follow is through; the next sync tries again.
+    // Not before the follow is through; a later sync does it (nextNewServer).
     if (!known && (since > now - SETTLE_MS || accepting.has(new URL(inbox).host))) continue;
 
     if (version === DELETED) {

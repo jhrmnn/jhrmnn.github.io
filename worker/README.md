@@ -84,7 +84,7 @@ The Worker code (`worker/`) handles only what can't be static:
   been, with a hash of its current version and the Note's id, and `sent` has the
   version each inbox was sent. No content is stored, since the deployed files hold
   the current version and git holds the old ones.
-- **A new follower's server** was sent nothing, so the next sync sends it all
+- **A new follower's server** was sent nothing, so a minute after the follow, sync sends it all
   posts, with their original dates (Mastodon keeps old ones out of home
   timelines). It ignores those it already has, so it also gets an `Update` of
   every edited post and a `Delete` of every removed one, in case it has outdated
@@ -94,14 +94,22 @@ The Worker code (`worker/`) handles only what can't be static:
 - **Mirroring to Bluesky** (`bluesky.ts`), see below.
 - **Comments and other posts** (`comments.ts`, `posts.ts`, `review.ts`, `push.ts`), see below.
 
-What triggers sending: the `deploy` job runs in the GitHub environment
-`production`, so when it succeeds GitHub sends a `deployment_status` event. The
-repository webhook forwards that event to `POST /hooks/github`, which checks
-GitHub's signature and runs sync right away. An hourly cron trigger retries
-failed deliveries with exponential backoff (a retry that's due waits for the
-next run), for up to about 2.5 days. It also re-runs sync in case a webhook got
-lost, and sends what didn't fit into one run (see Limits). Sync is idempotent, so running it
-again sends nothing new.
+What triggers sending: after a deploy, the CI job `announce` calls
+`POST /hooks/deployed` (`github.ts`). It proves who it is with a token that GitHub signs
+for each run, so there's no secret to set up. The Worker answers 503 until the
+version that this run deployed is live, and the job asks again. If the call never
+gets through, the job fails; it can be re-run on its own.
+
+All sending is done by one Durable Object (`sender.ts`), which is **idle when there's
+nothing to send**. It runs after a deploy and whenever a request queues something
+(e.g. the `Accept` of a follow). Each run does everything there is to do: sync, the queue, and
+Bluesky. At its end it sets an alarm only if something is left: a failed
+delivery (retried with exponential backoff, for up to about 2.5 days), what didn't
+fit into one run (see Limits), a new follower's server that has yet to process our
+`Accept`, or a run that failed (tried again after a minute, then later and later, up to
+every 12 hours). Sync is idempotent, so running it again sends nothing new.
+
+Nothing runs on a schedule.
 
 `GET /janh/followers` returns the follower count only, not the list.
 
@@ -141,11 +149,12 @@ Worker compares the account with the site and evens out the difference:
   extra field in the post, `hrmnnNoteUrl`.
 
 Nothing else is stored, so a run fills in whatever is missing, and a failed one is
-made up for by the next (hourly, or after a deploy). This also means that a note
+tried again later. What's changed or deleted in the app is put back by the next run, at the
+latest after the daily build. This also means that a note
 can't be kept off Bluesky by deleting its post. A change to how excerpts are made
 (`bluesky.ts`) replaces every post it affects.
 
-After each deploy, the CI job `bluesky` (`check-bluesky.mjs`) waits up to 10 minutes
+After each deploy, the CI job `announce` then waits (`check-bluesky.mjs`) up to 10 minutes
 for the account to match, both on its own server and as Bluesky shows it. It fails if
 it doesn't, or if a post was left as it is. The site is live by then either way. To
 check at any time: `make notes && node worker/check-bluesky.mjs` (needs the full git
@@ -154,7 +163,7 @@ history).
 To turn it on, create an app password in the Bluesky app (Settings → Privacy and
 security → App passwords), signed in as `@jan.hrmnn.net`. Add it in the
 Cloudflare dashboard to `hrmnn-net-ap` as the secret `BLUESKY_APP_PASSWORD`. The
-next run then posts all notes. Revoking the app password turns it off; the CI job
+next run, e.g. after a deploy, then posts all notes. Revoking the app password turns it off; the CI job
 then fails as soon as something changes.
 
 ## Comments
@@ -166,8 +175,7 @@ down.
 
 - **Bluesky**: like the reply in the app, as `@jan.hrmnn.net`. The like is stored
   on the account's own server (`pds/`), which sends its latest likes here
-  right away. This Worker also goes through the replies once an hour, to find deleted ones and
-  whatever it missed.
+  right away. If that fails, the next like or unlike makes up for it.
 - **Fediverse**: `@janh` has no app, so there's a page to like posts with, see
   below. A like from another account, e.g. the work one, doesn't count: servers
   tell only the author about it.
@@ -175,13 +183,15 @@ down.
   replies, and nothing is passed on between the networks. Replies without text
   don't show, nor do those by Bluesky accounts that ask not to be shown to people
   who aren't signed in.
-- **Changes**: a reply deleted at the source goes from the page too. One edited
+- **Changes**: a reply deleted at the source goes from the page too. Fediverse
+  servers tell us; Bluesky doesn't, so it's asked whenever somebody opens a note
+  that has comments from there (at most once a minute). One edited
   on the Fediverse is hidden until liked again.
 - **Showing**: a script on the note's page fetches
   `ap.hrmnn.net/janh/comments/<note>`, so there's no build involved.
 
 For Bluesky, run the **Deploy PDS** workflow once (`pds/README.md`), after this Worker
-is deployed. Until then, likes there take up to an hour.
+is deployed. Until then, likes there don't show.
 
 ### Posts from the Fediverse
 
@@ -302,29 +312,17 @@ needs the name to itself: delete them, then re-run the failed `deploy` job. The
 site is unreachable for the minute in between.
 
 Then, in the dashboard under Workers & Pages → `hrmnn-net-ap` → Settings →
-Variables and Secrets, add two secrets:
+Variables and Secrets, add a secret:
 
 - `AP_PRIVATE_KEY`: the contents of `ap_private.pem`. Base64 of the file also
   works, if pasting multiple lines is awkward.
-- `GITHUB_WEBHOOK_SECRET`: a random string, e.g. from `openssl rand -hex 32`.
 
-### 6. GitHub webhook
-
-Repository Settings → Webhooks → Add webhook:
-
-- Payload URL: `https://ap.hrmnn.net/hooks/github`
-- Content type: `application/json`
-- Secret: the same `GITHUB_WEBHOOK_SECRET`
-- Events: *Let me select individual events* → **Deployment statuses** only
-
-GitHub sends a `ping` right away, which should show a green tick.
-
-### 7. Turn off GitHub Pages
+### 6. Turn off GitHub Pages
 
 Repository Settings → Pages → disable. Nothing deploys there anymore. If
 another repository serves a subdomain from GitHub Pages, check it still works.
 
-### 8. Redirect www to hrmnn.net
+### 7. Redirect www to hrmnn.net
 
 The Workers answer only for `hrmnn.net` and `ap.hrmnn.net`; `www` is a
 Cloudflare redirect rule:
@@ -350,7 +348,7 @@ curl -sI https://www.hrmnn.net/notes/ | grep -i location  # https://hrmnn.net/no
 
 Then search for `@janh@hrmnn.net` on a Mastodon account and follow. The
 follow should be accepted within seconds, and the count at `/janh/followers`
-should go up. The existing posts appear on the profile after the next hourly run,
+should go up. The existing posts appear on the profile a minute or two later,
 and the next post you push shows up in that account's home timeline once the
 deploy finishes.
 
@@ -363,7 +361,7 @@ npm ci
 npm run typecheck && npm test           # tests run inside workerd, with a local D1
 make                                    # renders _site/ and _ap/
 npx wrangler d1 migrations apply hrmnn-net-activitypub --local -c worker/wrangler.toml
-printf 'AP_PRIVATE_KEY="%s"\nGITHUB_WEBHOOK_SECRET="dev"\n' "$(base64 -w0 ap_private.pem)" > worker/.dev.vars
+printf 'AP_PRIVATE_KEY="%s"\n' "$(base64 -w0 ap_private.pem)" > worker/.dev.vars
 npm run dev                             # ap.hrmnn.net locally
 npx wrangler dev                        # the static site
 ```
@@ -389,7 +387,7 @@ npx wrangler dev                        # the static site
 - Outgoing requests are signed with draft-cavage only, which every server
   accepts. Incoming requests can use either format.
 - One run sends at most 40 deliveries, under Workers Free's 50 outbound requests
-  per invocation. The rest go on the next run (cron). Set `DELIVERY_BATCH` as a
+  per invocation. The rest go on the next run, seconds later. Set `DELIVERY_BATCH` as a
   Worker variable on a paid plan to raise it.
 - A change to how post content renders (Markdown handling) changes every
   record, so each post then goes out once as an `Update`. A change that only

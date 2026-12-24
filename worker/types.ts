@@ -1,8 +1,12 @@
+import type { Sender } from './sender.ts';
+
 export interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
   AP_PRIVATE_KEY: string;
-  GITHUB_WEBHOOK_SECRET: string;
+  SENDER: DurableObjectNamespace<Sender>;
+  // Its tag is the CI run that deployed it.
+  VERSION: WorkerVersionMetadata;
   // The Bluesky account the notes are posted to, and its server.
   BLUESKY_DID: string;
   BLUESKY_PDS: string;

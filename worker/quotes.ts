@@ -10,8 +10,9 @@
 // Approvals are stored, rather than made up when asked for, so that only quotes
 // their author's server asked about have one.
 
-import { deliverDue, queue } from './delivery';
+import { queue } from './delivery';
 import { sha256, toHex } from './keys';
+import { wake } from './sender';
 import { AS_CONTEXT, Env, Json, apJson, getSelf, idOf, readAsset, sameHost } from './types';
 
 const FEP = 'https://w3id.org/fep/044f#';
@@ -57,7 +58,7 @@ export async function receiveQuoteRequest(env: Env, ctx: ExecutionContext, reque
       .bind(id, quote, note, signer, now),
     ...queue(env, [accept], [{ activity: accept.id, inbox: actor.inbox }], now),
   ]);
-  ctx.waitUntil(deliverDue(env));
+  ctx.waitUntil(wake(env));
   console.log(`quotes: ${quote} of ${note}`);
 }
 

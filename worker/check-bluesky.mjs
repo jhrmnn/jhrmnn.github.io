@@ -29,6 +29,6 @@ for (const problem of findings.pending) console.log(`::error::${problem}`);
 for (const problem of findings.stuck) {
   console.log(`::error::${problem}. Delete the post on Bluesky to have it posted again, or undo the edit.`);
 }
-if (findings.pending.length > 0) console.log('See the logs of the Worker hrmnn-net-ap; it tries again every hour.');
+if (findings.pending.length > 0) console.log('See the logs of the Worker hrmnn-net-ap; it tries again, later and later.');
 if (findings.pending.length + findings.stuck.length > 0) process.exit(1);
 console.log(`Bluesky is up to date: ${site.notes.length} notes and the profile.`);

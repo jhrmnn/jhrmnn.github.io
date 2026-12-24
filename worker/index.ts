@@ -8,28 +8,23 @@
 //   GET  /janh/quotes/<id>      approval of a quote                 (quotes.ts)
 //   ...  /review                what arrived, behind a sign-in      (review.ts)
 //   ...  /review/push           turn notifications on or off        (push.ts)
-//   POST /hooks/github          deploy finished: announce changes   (github.ts)
+//   POST /hooks/deployed        CI deployed: send what changed      (github.ts)
 //
-// The hourly cron trigger retries failed deliveries and re-runs the
-// (idempotent) sync in case a webhook was missed. Both also bring Bluesky up to
-// date (bluesky.ts). A second one checks the comments from
-// Bluesky; it's separate because each run has its own request limit.
+// Whatever has to be sent goes through one Durable Object, Sender (sender.ts), which
+// is idle when there's nothing to send. Nothing runs on a schedule.
 //
 // The Bluesky account's server (pds/) calls BlueskyLikes when the likes there
 // change. Only Workers of this Cloudflare account can.
 
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { type LikesPage, collectBluesky, comments, likesChanged } from './comments';
-import { prune } from './delivery';
-import { githubHook, runSync } from './github';
+import { type LikesPage, comments, likesChanged } from './comments';
+import { deployedHook } from './github';
 import { inbox } from './inbox';
 import { quoteApproval } from './quotes';
 import { review } from './review';
 import { AS_CONTEXT, Env, apJson, getSelf } from './types';
 
-const COMMENTS_CRON = '30 * * * *'; // as in wrangler.toml
-// The cron may take longer than what follows a webhook.
-const CRON_BUDGET_MS = 5 * 60 * 1000;
+export { Sender } from './sender';
 
 async function followers(env: Env): Promise<Response> {
   const self = await getSelf(env);
@@ -58,8 +53,8 @@ export default {
           return request.method === 'POST' ? await inbox(request, env, ctx) : methodNotAllowed('POST');
         case '/janh/followers':
           return reading ? await followers(env) : methodNotAllowed('GET');
-        case '/hooks/github':
-          return request.method === 'POST' ? await githubHook(request, env, ctx) : methodNotAllowed('POST');
+        case '/hooks/deployed':
+          return request.method === 'POST' ? await deployedHook(request, env) : methodNotAllowed('POST');
         case '/review':
           return reading || request.method === 'POST' ? await review(request, env, ctx) : methodNotAllowed('GET, POST');
         case '/review/push':
@@ -74,18 +69,5 @@ export default {
       return new Response('Internal Server Error', { status: 500 });
     }
     return env.ASSETS.fetch(request);
-  },
-
-  async scheduled(controller, env, ctx): Promise<void> {
-    if (controller.cron === COMMENTS_CRON) {
-      ctx.waitUntil(collectBluesky(env).then((report) => console.log(`comments: ${JSON.stringify(report)}`)));
-      return;
-    }
-    ctx.waitUntil(
-      (async () => {
-        await runSync(env, CRON_BUDGET_MS);
-        await prune(env);
-      })(),
-    );
   },
 } satisfies ExportedHandler<Env>;

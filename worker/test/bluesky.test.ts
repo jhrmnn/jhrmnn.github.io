@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { blueskyPost, readSite, recordKey, syncBluesky } from '../bluesky';
-import { runSync } from '../github';
+import { run } from '../sender';
 import { sync } from '../sync';
 import { verifyBluesky } from '../verify-bluesky';
 import { ALICE, APP_PASSWORD, DID, KeyPair, REMOTE_SHARED_INBOX, World, cidOf, post, resetDb, rsaKeyPair } from './helpers';
@@ -237,7 +237,7 @@ describe('mirroring', () => {
     await world.env.DB.prepare('INSERT INTO followers (actor, inbox, since) VALUES (?1, ?2, 0)').bind(ALICE, REMOTE_SHARED_INBOX).run();
     world.bluesky.down = true;
     world.setPosts([two, one]);
-    await runSync(world.env);
+    await run(world.env);
     expect(world.sent.map((s) => s.body.type).sort()).toEqual(['Create', 'Create', 'Update']);
   });
 });

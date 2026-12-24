@@ -13,9 +13,10 @@
 
 import { allowedByAccess } from './access';
 import { isComment } from './comments';
-import { deliverDue, queue } from './delivery';
+import { queue } from './delivery';
 import { type StoredPost, attachmentsOf, factsOf, titlesOf } from './posts';
 import { changeSubscription, pushKey } from './push';
+import { wake } from './sender';
 import { AS_CONTEXT, Env, getSelf, readAsset } from './types';
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -141,7 +142,7 @@ export async function review(request: Request, env: Env, ctx: ExecutionContext):
     const statements = await (wanted === '1' ? like : unlike)(env, p, Date.now());
     if (statements.length > 0) {
       await env.DB.batch(statements);
-      ctx.waitUntil(deliverDue(env));
+      ctx.waitUntil(wake(env));
     }
   }
   return new Response(null, { status: 303, headers: { location: `${origin}/review${archived ? '?archived' : ''}` } });
