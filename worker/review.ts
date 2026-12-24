@@ -71,7 +71,9 @@ button { font: inherit; padding: .3em 1em; margin: .2em 0 }
 <h1>${archived ? 'Archive' : '@janh on the Fediverse'}</h1>
 <p>${archived ? '<a href="/review">Back to the list</a>' : 'Posts that mention @janh, or reply to or quote a note. <a href="/review?archived">Archive</a>'}</p>
 <p id="push" data-key="${key}"><button hidden></button> <span>To get notifications on an iPhone, add this page to the Home Screen and open it from there.</span></p>
+<main>
 ${results.map((p) => postHtml(p, actor, titles)).join('\n') || '<p>Nothing here.</p>'}
+</main>
 `;
   return new Response(html, {
     headers: {
