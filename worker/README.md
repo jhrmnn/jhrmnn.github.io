@@ -73,7 +73,7 @@ The Worker code (`worker/`) handles only what can't be static:
   quote if the quoted author's server agreed, so the Notes say anyone may quote
   them, and every `QuoteRequest` gets an `Accept` naming an approval, which other
   servers check at `/janh/quotes/<id>`. Anything else is acknowledged and ignored:
-  likes, boosts, and messages, for which the profile names the work account.
+  likes, boosts, and messages.
 - **Sending**: after a deploy, *sync* compares the deployed post records
   (`feed.json`) and the profile (`actor`) with what each follower's server was
   sent, and queues what's missing there: a `Create` of the Note for a post it

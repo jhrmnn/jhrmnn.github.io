@@ -172,16 +172,12 @@ def link(url, rel='nofollow noopener noreferrer'):
     return f'<a href="{url}" rel="{rel}" target="_blank"><span class="invisible">{scheme}://</span>{rest}</a>'
 
 
-def work_account(profile):
-    """The work handle, linked."""
-    handle = profile.work_handles['fediverse']
-    user, server = handle.removeprefix('@').split('@')
-    return f'<a href="https://{server}/@{user}" rel="nofollow noopener noreferrer" target="_blank">{handle}</a>'
-
-
 def bio(profile):
     """The bio as HTML, with the work handle linked."""
-    return f'<p>{html.escape(profile.bio, quote=False).replace("WORKHANDLE", work_account(profile))}</p>'
+    handle = profile.work_handles['fediverse']
+    user, server = handle.removeprefix('@').split('@')
+    mention = f'<a href="https://{server}/@{user}" rel="nofollow noopener noreferrer" target="_blank">{handle}</a>'
+    return f'<p>{html.escape(profile.bio, quote=False).replace("WORKHANDLE", mention)}</p>'
 
 
 def fields(profile):
@@ -191,8 +187,6 @@ def fields(profile):
     rows = [('Website', link(url, rel='me nofollow noopener noreferrer')) for url in profile.links]
     if profile.pronouns:
         rows.append(('Pronouns', html.escape(profile.pronouns, quote=False)))
-    # This account has no app, so messages to it are lost (worker/inbox.ts).
-    rows.append(('Messages', work_account(profile)))
     return rows
 
 
