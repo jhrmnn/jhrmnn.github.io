@@ -6,8 +6,9 @@ It's the counterpart of `@janh@hrmnn.net` on the Fediverse (`worker/`). The work
 account `@hrmnn.net` isn't affected; it stays on Bluesky's servers.
 
 - `index.ts` is Cirrus as is, except that `jan.hrmnn.net/` redirects to the
-  notes, and that it tells the other Worker, `hrmnn-net-ap`, when a like is added
-  or removed (`worker/README.md`, "Comments"). That Worker has to be deployed first.
+  notes, and that when a like is added or removed, it sends the latest ones to the
+  other Worker, `hrmnn-net-ap` (`worker/README.md`, "Comments"). That Worker has
+  to be deployed first.
 - Posts live in the Worker's Durable Object, images in the R2 bucket
   `hrmnn-net-pds-blobs`.
 - The account's identity is `did:web:jan.hrmnn.net`. It doesn't depend on

@@ -69,7 +69,11 @@ The Worker code (`worker/`) handles only what can't be static:
 - **Receiving** (`POST /inbox`): verifies the HTTP signature (draft-cavage
   or RFC 9421), then handles `Follow` (store the follower, reply `Accept`),
   `Undo` of a follow, `Delete` of an account, and replies to the notes (see
-  Comments below). Anything else (likes, boosts) is acknowledged and ignored.
+  Comments below). It also approves quotes (`quotes.ts`): Mastodon only shows a
+  quote if the quoted author's server agreed, so the Notes say anyone may quote
+  them, and every `QuoteRequest` gets an `Accept` naming an approval, which other
+  servers check at `/janh/quotes/<id>`. Anything else is acknowledged and ignored:
+  likes, boosts, and messages, for which the profile names the work account.
 - **Sending**: after a deploy, *sync* compares the deployed post records
   (`feed.json`) and the profile (`actor`) with what each follower's server was
   sent, and queues what's missing there: a `Create` of the Note for a post it
@@ -161,8 +165,8 @@ on the page**, as plain text with a link to the original. Unliking it takes it
 down.
 
 - **Bluesky**: like the reply in the app, as `@jan.hrmnn.net`. The like is stored
-  on the account's own server (`pds/`), which tells this Worker right away. This
-  Worker also goes through the replies once an hour, to find deleted ones and
+  on the account's own server (`pds/`), which sends its latest likes here
+  right away. This Worker also goes through the replies once an hour, to find deleted ones and
   whatever it missed.
 - **Fediverse**: `@janh` has no app, so <https://ap.hrmnn.net/review>, behind a
   Cloudflare Access sign-in, lists the replies with a button that sends their

@@ -71,3 +71,13 @@ export function idOf(x: unknown): string | undefined {
   if (x && typeof x === 'object' && typeof (x as Json).id === 'string') return (x as Json).id;
   return undefined;
 }
+
+// Is this an https URL, and on the same host as `of`?
+export function sameHost(url: unknown, of: string): url is string {
+  try {
+    const u = new URL(url as string);
+    return u.protocol === 'https:' && u.host === new URL(of).host;
+  } catch {
+    return false;
+  }
+}

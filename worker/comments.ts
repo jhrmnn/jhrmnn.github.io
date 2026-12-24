@@ -4,7 +4,7 @@
 //   Fediverse   replies arrive in the inbox (inbox.ts) and are kept. @janh has no
 //               app to like them with, so that's done on /review (review.ts)
 //   Bluesky     liked in the app, as @jan.hrmnn.net, and only those are kept. The
-//               account's own server (pds/) says when the likes changed
+//               account's own server (pds/) sends its likes when they change
 //               (likesChanged). An hourly look at the threads (collectBluesky)
 //               finds deleted replies, and whatever was missed
 //
@@ -14,8 +14,8 @@
 // What's stored is plain text, and what's shown is exactly what was liked: after
 // an edit, a reply is hidden until confirmed, and a changed name is ignored.
 
-import { appview, recentLikes, recordKey, shownPosts } from './bluesky';
-import { AS_PUBLIC, Env, Json, idOf, readAsset } from './types';
+import { type Stored, appview, recordKey, shownPosts } from './bluesky';
+import { AS_PUBLIC, Env, Json, idOf, readAsset, sameHost } from './types';
 
 const MAX_HTML = 20_000;
 const MAX_TEXT = 5_000;
@@ -96,16 +96,6 @@ const asList = (x: unknown): unknown[] => (Array.isArray(x) ? x : x === undefine
 
 function isPublic(note: Json): boolean {
   return [...asList(note.to), ...asList(note.cc)].some((a) => a === AS_PUBLIC || a === 'as:Public' || a === 'Public');
-}
-
-// Is this an https URL, and on the same host as `of`?
-function sameHost(url: unknown, of: string): url is string {
-  try {
-    const u = new URL(url as string);
-    return u.protocol === 'https:' && u.host === new URL(of).host;
-  } catch {
-    return false;
-  }
 }
 
 // A Create or Update of `object`, sent by `signer` (whose actor document is
@@ -229,18 +219,27 @@ async function apply(env: Env, added: Comment[], dropped: string[]): Promise<Lik
   return { added: added.length, dropped: dropped.length };
 }
 
-// The account liked or unliked something: compare its latest likes, as its own
-// server has them, with the comments. Bluesky's public API is only asked for the
-// replies themselves, since it learns of the like a little later.
-export async function likesChanged(env: Env): Promise<LikesReport> {
-  const [pages, kept, { likes, more }] = await Promise.all([mirroredNotes(env), keptFromBluesky(env), recentLikes(env)]);
+// The account's latest likes, newest first, as its server's listRecords returns
+// them. There's a cursor if there are older ones.
+export interface LikesPage {
+  records: Stored[];
+  cursor?: string;
+}
+
+// The account liked or unliked something: compare its latest likes, which its own
+// server sends along, with the comments. (Asking that server for them wouldn't
+// work: it's waiting for this, and Cloudflare refuses the call back, with a 523.)
+// Bluesky's public API is only asked for the replies themselves, since it learns
+// of the like a little later.
+export async function likesChanged(env: Env, { records: likes, cursor }: LikesPage): Promise<LikesReport> {
+  const [pages, kept] = await Promise.all([mirroredNotes(env), keptFromBluesky(env)]);
   const likeOf = new Map(likes.map((l) => [l.value.subject.uri as string, l.uri]));
 
   const posts = await shownPosts([...likeOf.keys()].filter((uri) => !kept.has(uri)));
   const added = [...posts.values()].flatMap((p) => toComment(p, likeOf.get(p.uri)!, pages) ?? []);
   // A like that's older than these may still be there (URIs sort by date), which
   // the hourly run finds out.
-  const oldest = more ? likes.at(-1)!.uri : '';
+  const oldest = cursor ? likes.at(-1)!.uri : '';
   const dropped = [...kept].filter(([uri, like]) => !likeOf.has(uri) && like >= oldest).map(([uri]) => uri);
   return apply(env, added, dropped);
 }

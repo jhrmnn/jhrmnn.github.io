@@ -124,6 +124,7 @@ export class World {
     calls: [] as string[],
     refuse: '',
     down: false,
+    busy: false, // its server is waiting for us, so a request there gets a 523
     reactions: new Map<string, Json>(),
     hidden: new Set<string>(),
   };
@@ -206,6 +207,7 @@ export class World {
 
   // com.atproto.repo.listRecords, two to a page.
   listRecords(url: URL): Response {
+    if (this.bluesky.busy) return new Response(null, { status: 523 });
     if (this.bluesky.down) return new Response(null, { status: 503 });
     if (url.searchParams.get('repo') !== DID) return new Response(null, { status: 404 });
     const collection = url.searchParams.get('collection');
@@ -295,7 +297,7 @@ export class World {
 
 export async function resetDb(): Promise<void> {
   await testEnv.DB.batch(
-    ['followers', 'published', 'sent', 'activities', 'deliveries', 'seen', 'meta', 'comments'].map((t) =>
+    ['followers', 'published', 'sent', 'activities', 'deliveries', 'seen', 'meta', 'comments', 'quotes'].map((t) =>
       testEnv.DB.prepare(`DELETE FROM ${t}`),
     ),
   );

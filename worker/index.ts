@@ -5,6 +5,7 @@
 //   POST /inbox                 receive follows and replies         (inbox.ts)
 //   GET  /janh/followers        follower count                      (below)
 //   GET  /janh/comments/<slug>  the replies shown on a note's page  (comments.ts)
+//   GET  /janh/quotes/<id>      approval of a quote                 (quotes.ts)
 //   ...  /review                like replies, behind a sign-in      (review.ts)
 //   GET  /replies/<token>.xml   feed of new replies                 (review.ts)
 //   POST /hooks/github          deploy finished: announce changes   (github.ts)
@@ -18,10 +19,11 @@
 // change. Only Workers of this Cloudflare account can.
 
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { collectBluesky, comments, likesChanged } from './comments';
+import { type LikesPage, collectBluesky, comments, likesChanged } from './comments';
 import { prune } from './delivery';
 import { githubHook, runSync } from './github';
 import { inbox } from './inbox';
+import { quoteApproval } from './quotes';
 import { repliesFeed, review } from './review';
 import { AS_CONTEXT, Env, apJson, getSelf } from './types';
 
@@ -41,8 +43,8 @@ function methodNotAllowed(allow: string): Response {
 }
 
 export class BlueskyLikes extends WorkerEntrypoint<Env> {
-  async changed(): Promise<void> {
-    console.log(`likes: ${JSON.stringify(await likesChanged(this.env))}`);
+  async changed(likes: LikesPage): Promise<void> {
+    console.log(`likes: ${JSON.stringify(await likesChanged(this.env, likes))}`);
   }
 }
 
@@ -63,6 +65,8 @@ export default {
       }
       const slug = pathname.match(/^\/janh\/comments\/([\w-]+)$/)?.[1];
       if (slug) return reading ? await comments(env, slug) : methodNotAllowed('GET');
+      const quote = pathname.match(/^\/janh\/quotes\/([0-9a-f]+)$/)?.[1];
+      if (quote) return reading ? await quoteApproval(env, quote) : methodNotAllowed('GET');
       const token = pathname.match(/^\/replies\/([0-9a-f]+)\.xml$/)?.[1];
       if (token) return reading ? await repliesFeed(env, origin, token) : methodNotAllowed('GET');
     } catch (e) {

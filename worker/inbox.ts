@@ -4,14 +4,16 @@
 //   Follow (of us)        -> store the follower, reply with Accept; the next
 //                            sync sends the posts if the server is new
 //   Undo (of a Follow)    -> remove the follower
-//   Delete (of an actor)  -> remove the follower and their replies
+//   Delete (of an actor)  -> remove the follower, their replies and quotes
 //   Create, Update        -> store a reply to a note (comments.ts)
-//   Delete (of a reply)   -> remove the reply
+//   QuoteRequest          -> approve a quote of a note (quotes.ts)
+//   Delete (of a post)    -> remove the reply or quote
 //
 // Everything else (likes, boosts) is acknowledged and ignored.
 
 import { deleteComment, receiveReply } from './comments';
 import { deliverDue, queue } from './delivery';
+import { deleteQuote, receiveQuoteRequest } from './quotes';
 import { VerifyError, fetchDocument, verifyRequest } from './httpsig';
 import { AS_CONTEXT, Env, Json, getSelf, idOf } from './types';
 
@@ -25,6 +27,7 @@ async function forget(env: Env, actor: string): Promise<void> {
   await env.DB.batch([
     env.DB.prepare('DELETE FROM followers WHERE actor = ?1').bind(actor),
     env.DB.prepare('DELETE FROM comments WHERE author = ?1').bind(actor),
+    env.DB.prepare('DELETE FROM quotes WHERE author = ?1').bind(actor),
   ]);
 }
 
@@ -126,13 +129,18 @@ export async function inbox(request: Request, env: Env, ctx: ExecutionContext): 
     case 'Delete': {
       const object = idOf(activity.object);
       if (object === signer) await forget(env, signer);
-      else if (object) await deleteComment(env, object, signer);
+      else if (object) await Promise.all([deleteComment(env, object, signer), deleteQuote(env, object, signer)]);
       return accepted();
     }
 
     case 'Create':
     case 'Update': {
       await receiveReply(env, activity.object, signer, signerDoc);
+      return accepted();
+    }
+
+    case 'QuoteRequest': {
+      await receiveQuoteRequest(env, ctx, activity, signer, signerDoc);
       return accepted();
     }
 
