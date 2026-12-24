@@ -188,9 +188,10 @@ For the Fediverse, add the sign-in; until then the page is closed, and replies w
    path `review`. **Don't leave the path empty**: Access would then block the
    whole host, and with it federation.
 2. Give it a policy that allows only your email address.
-3. Add two secrets to `hrmnn-net-ap`: `ACCESS_AUD`, the application's *Application
-   Audience (AUD) Tag* (under its additional settings), and `ACCESS_TEAM_DOMAIN`,
-   the Zero Trust team's `<team>.cloudflareaccess.com`.
+3. Add the secret `ACCESS_AUD` to `hrmnn-net-ap`: the application's *Application
+   Audience (AUD) Tag* (under its additional settings). The team's domain is
+   `ACCESS_TEAM_DOMAIN` in `worker/wrangler.toml`; keep it in step if you rename
+   the team.
 4. Open <https://ap.hrmnn.net/review>, sign in, and subscribe to the feed linked
    at the bottom. Its address is derived from `GITHUB_WEBHOOK_SECRET`, so
    changing that secret changes the address.

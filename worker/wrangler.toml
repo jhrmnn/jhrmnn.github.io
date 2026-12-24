@@ -31,6 +31,9 @@ crons = ["0 * * * *", "30 * * * *"]
 # The account the notes are posted to, and its server (pds/).
 BLUESKY_DID = "did:web:jan.hrmnn.net"
 BLUESKY_PDS = "https://jan.hrmnn.net"
+# Whose sign-in guards /review: the Cloudflare account's Zero Trust team, named
+# after its first use.
+ACCESS_TEAM_DOMAIN = "jhrmnn-github-io-pages.cloudflareaccess.com"
 
 [observability]
 enabled = true
@@ -38,6 +41,5 @@ enabled = true
 # Secrets (set in the dashboard, never here):
 #   AP_PRIVATE_KEY          PKCS#8 PEM of the key whose public half is ap_public.pem
 #   GITHUB_WEBHOOK_SECRET   the secret of the repository's deployment_status webhook
-#   ACCESS_TEAM_DOMAIN      <team>.cloudflareaccess.com, whose sign-in guards /review; without it, closed
-#   ACCESS_AUD              the audience tag of the Access application for /review
+#   ACCESS_AUD              the audience tag of the Access application for /review; without it, closed
 #   BLUESKY_APP_PASSWORD    an app password of the Bluesky account; without it, no posting there
