@@ -36,6 +36,7 @@
   {# Comments are the replies on Bluesky or the Fediverse that I liked there
      (worker/comments.ts). #}
   <section id="comments" data-comments="{{ post.comments_url }}">
+    <h3>Comments</h3>
     <aside class="follow">
       <form class="fediverse" data-uri="{{ post.note_url }}">
         <p>Comment on <a href="{{ post.bluesky_url }}">Bluesky</a> or the Fediverse<span class="no-box"> (search for this page&rsquo;s address on your server)</span>{{ server_box('Reply') }}. Replies I like appear here.
@@ -69,7 +70,7 @@
   try {
     const res = await fetch(section.dataset.comments);
     const { comments } = await res.json();
-    if (comments.length > 0) section.append(element('h2', {}, 'Comments'), ...comments.map(comment));
+    section.append(...comments.map(comment));
   } catch (e) {}
 </script>
 
