@@ -4,7 +4,7 @@
 import { env as testEnv } from 'cloudflare:test';
 import { vi } from 'vitest';
 import { clearKeyCache } from '../httpsig';
-import { bytesToB64 } from '../keys';
+import { bytesToB64, bytesToB64url } from '../keys';
 import { ACTOR_PATH, type Env, type Json } from '../types';
 
 export const SELF = 'https://ap.hrmnn.net/janh/actor';
@@ -295,9 +295,28 @@ export class World {
   }
 }
 
+// Cloudflare Access: set it up with this key, and sign in.
+export const TEAM = 'jan.cloudflareaccess.com';
+export const AUD = 'a'.repeat(64);
+
+export async function letIn(world: World, keys: KeyPair): Promise<void> {
+  world.env.ACCESS_TEAM_DOMAIN = TEAM;
+  world.env.ACCESS_AUD = AUD;
+  const jwk = (await crypto.subtle.exportKey('jwk', keys.publicKey)) as JsonWebKey;
+  world.remote.set(`https://${TEAM}/cdn-cgi/access/certs`, { status: 200, body: { keys: [{ ...jwk, kid: 'k1' }] } });
+}
+
+export async function accessToken(keys: KeyPair, claims: Json = {}, key = keys.privateKey): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const body = { iss: `https://${TEAM}`, aud: [AUD], exp: now + 60, nbf: now, ...claims };
+  const part = (x: Json) => bytesToB64url(new TextEncoder().encode(JSON.stringify(x)));
+  const signed = `${part({ alg: 'RS256', kid: 'k1' })}.${part(body)}`;
+  return `${signed}.${bytesToB64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(signed)))}`;
+}
+
 export async function resetDb(): Promise<void> {
   await testEnv.DB.batch(
-    ['followers', 'published', 'sent', 'activities', 'deliveries', 'seen', 'meta', 'comments', 'quotes'].map((t) =>
+    ['followers', 'published', 'sent', 'activities', 'deliveries', 'seen', 'meta', 'comments', 'quotes', 'subscriptions'].map((t) =>
       testEnv.DB.prepare(`DELETE FROM ${t}`),
     ),
   );

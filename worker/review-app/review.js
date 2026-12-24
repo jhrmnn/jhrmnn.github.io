@@ -1,0 +1,59 @@
+// The button for notifications on the review page (worker/review.ts). An iPhone
+// only has them once the page is on the Home Screen, which the page says until
+// this finds otherwise.
+
+const box = document.getElementById('push');
+const button = box.querySelector('button');
+const status = box.querySelector('span');
+
+// An expired sign-in answers with a redirect, which counts as an error here.
+async function tell(method, subscription) {
+  const res = await fetch('/review/push', {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(subscription),
+    redirect: 'error',
+  });
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+}
+
+if ('serviceWorker' in navigator && 'PushManager' in window) {
+  await navigator.serviceWorker.register('/review-sw.js', { scope: '/review' });
+  const { pushManager } = await navigator.serviceWorker.ready;
+  let subscription = await pushManager.getSubscription();
+
+  const show = (text = '') => {
+    button.textContent = subscription ? 'Turn off notifications' : 'Turn on notifications';
+    button.hidden = false;
+    status.textContent = text;
+  };
+
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      if (subscription) {
+        await tell('DELETE', subscription);
+        await subscription.unsubscribe();
+        subscription = null;
+      } else {
+        // Asks for permission, which has to follow a tap directly.
+        const wanted = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: box.dataset.key });
+        try {
+          await tell('POST', wanted);
+        } catch (e) {
+          await wanted.unsubscribe();
+          throw e;
+        }
+        subscription = wanted;
+      }
+      show();
+    } catch (e) {
+      show(e.name === 'NotAllowedError' ? 'Notifications aren’t allowed for this page in the device’s settings.' : `That didn’t work: ${e.message}`);
+    }
+    button.disabled = false;
+  });
+
+  show();
+  // In case the server dropped this device.
+  if (subscription) await tell('POST', subscription).catch((e) => show(`Notifications may not arrive: ${e.message}`));
+}

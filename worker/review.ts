@@ -3,7 +3,12 @@
 //
 //   GET  /review                  the replies, with buttons (behind Access)
 //   POST /review                  like or unlike one
+//   ...  /review/push             turn notifications on or off (push.ts)
 //   GET  /replies/<token>.xml     RSS of new replies, for a feed reader
+//
+// The page can be added to a phone's Home Screen, where it's an app that gets
+// notifications. What runs in the browser for that is in review-app/, which the
+// build puts next to the other static files.
 //
 // A feed reader can't sign in, so the feed's address is the secret. It can only
 // be read: the page needs the sign-in.
@@ -13,6 +18,7 @@ import type { Comment } from './comments';
 import { deliverDue, queue } from './delivery';
 import { hexToBytes, hmacKey } from './github';
 import { toHex } from './keys';
+import { changeSubscription, pushKey } from './push';
 import { AS_CONTEXT, Env, Json, getSelf, readAsset } from './types';
 
 const FEED_PURPOSE = new TextEncoder().encode('feed of replies');
@@ -45,10 +51,11 @@ ${actions}</form>
 }
 
 async function reviewPage(env: Env, origin: string): Promise<Response> {
-  const [{ results }, feed, token] = await Promise.all([
+  const [{ results }, feed, token, key] = await Promise.all([
     env.DB.prepare("SELECT * FROM comments WHERE source = 'fediverse' ORDER BY changed_at DESC LIMIT 200").all<Row>(),
     readAsset(env, '/feed.json'),
     feedToken(env),
+    pushKey(env),
   ]);
   const titles = new Map<string, string>(
     (feed?.items ?? []).flatMap((r: Json) => (r.title ? [[r.url, r.title]] : [])),
@@ -56,6 +63,9 @@ async function reviewPage(env: Env, origin: string): Promise<Response> {
   const html = `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Replies · hrmnn.net</title>
+<link rel="manifest" href="/review.webmanifest">
+<link rel="apple-touch-icon" href="/janh/profile-pic-web.png">
+<script type="module" src="/review.js"></script>
 <style>
 :root { color-scheme: light dark }
 body { font-family: sans-serif; line-height: 1.5; max-width: 37.5em; margin: 0 auto; padding: 0 5px 30px; overflow-wrap: anywhere }
@@ -66,6 +76,7 @@ button { font: inherit; padding: .3em 1em }
 </style>
 <h1>Replies on the Fediverse</h1>
 <p>Liking one as @janh also shows it under the note. Like replies on Bluesky in its app.</p>
+<p id="push" data-key="${key}"><button hidden></button> <span>To get notifications on an iPhone, add this page to the Home Screen and open it from there.</span></p>
 ${results.map((c) => replyHtml(c, titles)).join('\n') || '<p>None yet.</p>'}
 <p><a href="${origin}/replies/${token}.xml">RSS feed of new replies</a> (keep its address private)</p>
 `;
@@ -74,7 +85,7 @@ ${results.map((c) => replyHtml(c, titles)).join('\n') || '<p>None yet.</p>'}
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
       'content-security-policy':
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; script-src 'self'; connect-src 'self'; manifest-src 'self'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       'referrer-policy': 'same-origin',
     },
   });
@@ -114,11 +125,12 @@ async function unlike(env: Env, c: Row, now: number): Promise<D1PreparedStatemen
 
 export async function review(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   if (!(await allowedByAccess(request, env))) return new Response('Forbidden', { status: 403 });
-  const { origin } = new URL(request.url);
-  if (request.method !== 'POST') return reviewPage(env, origin);
+  const { origin, pathname } = new URL(request.url);
+  if (request.method === 'GET' || request.method === 'HEAD') return reviewPage(env, origin);
 
   // The sign-in is a cookie, so make sure it's our own page that's asking.
   if (request.headers.get('origin') !== origin) return new Response('Forbidden', { status: 403 });
+  if (pathname === '/review/push') return changeSubscription(request, env);
   const form = await request.formData();
   const wanted = String(form.get('like'));
   if (wanted !== '0' && wanted !== '1') return new Response('Bad Request', { status: 400 });

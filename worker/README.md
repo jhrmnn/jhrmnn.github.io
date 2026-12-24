@@ -92,7 +92,7 @@ The Worker code (`worker/`) handles only what can't be static:
   time, oldest first. This waits until the server has our `Accept`, since Mastodon drops posts
   from accounts nobody there follows.
 - **Mirroring to Bluesky** (`bluesky.ts`), see below.
-- **Comments** (`comments.ts`, `review.ts`), see below.
+- **Comments** (`comments.ts`, `review.ts`, `push.ts`), see below.
 
 What triggers sending: the `deploy` job runs in the GitHub environment
 `production`, so when it succeeds GitHub sends a `deployment_status` event. The
@@ -170,7 +170,8 @@ down.
   whatever it missed.
 - **Fediverse**: `@janh` has no app, so <https://ap.hrmnn.net/review>, behind a
   Cloudflare Access sign-in, lists the replies with a button that sends their
-  author a real Like. It also links a private RSS feed of new replies. A like
+  author a real Like. New replies can come as notifications, see below, or
+  through a private RSS feed. A like
   from another account, e.g. the work one, doesn't count: servers tell only the
   author about it.
 - **What counts**: only public replies directly to a note, not replies to
@@ -196,9 +197,17 @@ For the Fediverse, add the sign-in; until then the page is closed, and replies w
    Audience (AUD) Tag* (under its additional settings). The team's domain is
    `ACCESS_TEAM_DOMAIN` in `worker/wrangler.toml`; keep it in step if you rename
    the team.
-4. Open <https://ap.hrmnn.net/review>, sign in, and subscribe to the feed linked
-   at the bottom. Its address is derived from `GITHUB_WEBHOOK_SECRET`, so
+4. Open <https://ap.hrmnn.net/review> and sign in. The feed is linked at the
+   bottom. Its address is derived from `GITHUB_WEBHOOK_SECRET`, so
    changing that secret changes the address.
+
+For notifications on an iPhone, open the page in Safari, choose Share → *Add to
+Home Screen*, open it from there, sign in, and tap *Turn on notifications*. The
+first one arrives right away. The app has its own sign-in, separate from
+Safari's; how long it lasts is the Access application's *session duration*.
+Notifications come even when it has expired. The Worker sends them itself (`push.ts`),
+encrypted, through the phone maker's push service, with a key it makes on first
+use and keeps in the database. Bluesky's app has its own.
 
 The Worker checks the sign-in itself, so a mistake in the Access setup leaves the
 page closed, not open.

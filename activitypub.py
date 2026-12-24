@@ -59,6 +59,7 @@ AP_CONTENT_TYPE = 'application/activity+json'
 # The public half of the signing key. Committed (it's public); the private half
 # is a Cloudflare secret and never touches the repo. See worker/README.md.
 PUBLIC_KEY_PATH = Path('ap_public.pem')
+REVIEW_APP_PATH = Path('worker/review-app')
 # The actor's `url`, its human page. Mastodon drops a `url` on another host
 # than the actor's (it would then use the actor's id, which shows JSON), so
 # it's ap.'s root, which redirects to the notes page. Mastodon also verifies the
@@ -278,5 +279,7 @@ def write_all(records, profile, site_dir, ap_dir, feed_path):
     picture_path = f'/{USERNAME}/{profile.picture.name}'
     (ap_dir / picture_path.lstrip('/')).write_bytes(profile.picture_data)
     write_json(profile.bluesky(picture_path, records), ap_dir / 'profile.json')
+    # What the review page runs in the browser (worker/review.ts).
+    shutil.copytree(REVIEW_APP_PATH, ap_dir, dirs_exist_ok=True)
     (ap_dir / '_headers').write_text(AP_HEADERS)
     (ap_dir / '_redirects').write_text(AP_REDIRECTS)
