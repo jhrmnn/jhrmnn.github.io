@@ -46,6 +46,14 @@ FEATURED_URL = f'{ACCOUNT_URL}/featured'
 AS_CONTEXT = 'https://www.w3.org/ns/activitystreams'
 SECURITY_CONTEXT = 'https://w3id.org/security/v1'
 FEATURED_CONTEXT = {'featured': {'@id': 'http://joinmastodon.org/ns#featured', '@type': '@id'}}
+# Who may quote a post (https://fediverse.codeberg.page/fep/fep/044f/).
+POLICY_CONTEXT = {
+    'gts': 'https://gotosocial.org/ns#',
+    **{
+        term: {'@id': f'gts:{term}', '@type': '@id'}
+        for term in ['interactionPolicy', 'canQuote', 'automaticApproval']
+    },
+}
 AS_PUBLIC = 'https://www.w3.org/ns/activitystreams#Public'
 AP_CONTENT_TYPE = 'application/activity+json'
 # The public half of the signing key. Committed (it's public); the private half
@@ -111,6 +119,11 @@ def note(record):
     }
     if record.get('date_modified'):
         obj['updated'] = record['date_modified']
+    # Without it, Mastodon lets nobody quote the post. Each quote still has to be
+    # approved, which the Worker does (worker/quotes.ts).
+    if record['_activitypub'].get('quotes') == 'anyone':
+        obj['@context'] = [AS_CONTEXT, POLICY_CONTEXT]
+        obj['interactionPolicy'] = {'canQuote': {'automaticApproval': [AS_PUBLIC]}}
     return obj
 
 
@@ -159,12 +172,16 @@ def link(url, rel='nofollow noopener noreferrer'):
     return f'<a href="{url}" rel="{rel}" target="_blank"><span class="invisible">{scheme}://</span>{rest}</a>'
 
 
-def bio(profile):
-    """The bio as HTML, with the work handle linked."""
+def work_account(profile):
+    """The work handle, linked."""
     handle = profile.work_handles['fediverse']
     user, server = handle.removeprefix('@').split('@')
-    mention = f'<a href="https://{server}/@{user}" rel="nofollow noopener noreferrer" target="_blank">{handle}</a>'
-    return f'<p>{html.escape(profile.bio, quote=False).replace("WORKHANDLE", mention)}</p>'
+    return f'<a href="https://{server}/@{user}" rel="nofollow noopener noreferrer" target="_blank">{handle}</a>'
+
+
+def bio(profile):
+    """The bio as HTML, with the work handle linked."""
+    return f'<p>{html.escape(profile.bio, quote=False).replace("WORKHANDLE", work_account(profile))}</p>'
 
 
 def fields(profile):
@@ -174,6 +191,8 @@ def fields(profile):
     rows = [('Website', link(url, rel='me nofollow noopener noreferrer')) for url in profile.links]
     if profile.pronouns:
         rows.append(('Pronouns', html.escape(profile.pronouns, quote=False)))
+    # This account has no app, so messages to it are lost (worker/inbox.ts).
+    rows.append(('Messages', work_account(profile)))
     return rows
 
 

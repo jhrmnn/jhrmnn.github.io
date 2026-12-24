@@ -321,7 +321,8 @@ def post_record(canonical, title, content_html, published, updated, note_url, pi
     record['date_published'] = published
     if updated:
         record['date_modified'] = updated
-    record['_activitypub'] = {'note': note_url}
+    # Who may quote it there. In the record, so that a change is announced.
+    record['_activitypub'] = {'note': note_url, 'quotes': 'anyone'}
     if pinned:
         record['_activitypub']['pinned'] = True
     return record

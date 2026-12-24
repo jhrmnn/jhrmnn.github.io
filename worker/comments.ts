@@ -15,7 +15,7 @@
 // an edit, a reply is hidden until confirmed, and a changed name is ignored.
 
 import { type Stored, appview, recordKey, shownPosts } from './bluesky';
-import { AS_PUBLIC, Env, Json, idOf, readAsset } from './types';
+import { AS_PUBLIC, Env, Json, idOf, readAsset, sameHost } from './types';
 
 const MAX_HTML = 20_000;
 const MAX_TEXT = 5_000;
@@ -96,16 +96,6 @@ const asList = (x: unknown): unknown[] => (Array.isArray(x) ? x : x === undefine
 
 function isPublic(note: Json): boolean {
   return [...asList(note.to), ...asList(note.cc)].some((a) => a === AS_PUBLIC || a === 'as:Public' || a === 'Public');
-}
-
-// Is this an https URL, and on the same host as `of`?
-function sameHost(url: unknown, of: string): url is string {
-  try {
-    const u = new URL(url as string);
-    return u.protocol === 'https:' && u.host === new URL(of).host;
-  } catch {
-    return false;
-  }
 }
 
 // A Create or Update of `object`, sent by `signer` (whose actor document is

@@ -297,7 +297,7 @@ export class World {
 
 export async function resetDb(): Promise<void> {
   await testEnv.DB.batch(
-    ['followers', 'published', 'sent', 'activities', 'deliveries', 'seen', 'meta', 'comments'].map((t) =>
+    ['followers', 'published', 'sent', 'activities', 'deliveries', 'seen', 'meta', 'comments', 'quotes'].map((t) =>
       testEnv.DB.prepare(`DELETE FROM ${t}`),
     ),
   );
