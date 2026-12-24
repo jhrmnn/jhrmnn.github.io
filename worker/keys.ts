@@ -15,6 +15,11 @@ export function bytesToB64(bytes: ArrayBuffer | Uint8Array): string {
   return btoa(bin);
 }
 
+// The URL-safe variant, as in JSON Web Tokens.
+export const fromB64url = (s: string) => b64ToBytes(s.replace(/-/g, '+').replace(/_/g, '/'));
+export const bytesToB64url = (bytes: ArrayBuffer | Uint8Array) =>
+  bytesToB64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
 function pemBody(pem: string): Uint8Array<ArrayBuffer> {
   const m = pem.match(/-----BEGIN [^-]+-----([\s\S]+?)-----END [^-]+-----/);
   if (!m) throw new Error('not a PEM block');

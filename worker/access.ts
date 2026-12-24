@@ -3,12 +3,11 @@
 // closed if Access is misconfigured, turned off or bypassed.
 // https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/
 
-import { b64ToBytes } from './keys';
+import { fromB64url } from './keys';
 import { Env, Json } from './types';
 
 const RS256 = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } as const;
 
-const fromB64url = (s: string) => b64ToBytes(s.replace(/-/g, '+').replace(/_/g, '/'));
 const parse = (s: string): Json => JSON.parse(new TextDecoder().decode(fromB64url(s)));
 
 export async function allowedByAccess(request: Request, env: Env): Promise<boolean> {

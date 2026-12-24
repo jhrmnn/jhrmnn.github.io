@@ -15,6 +15,7 @@
 // an edit, a reply is hidden until confirmed, and a changed name is ignored.
 
 import { type Stored, appview, recordKey, shownPosts } from './bluesky';
+import type { Message } from './push';
 import { AS_PUBLIC, Env, Json, idOf, readAsset, sameHost } from './types';
 
 const MAX_HTML = 20_000;
@@ -99,13 +100,16 @@ function isPublic(note: Json): boolean {
 }
 
 // A Create or Update of `object`, sent by `signer` (whose actor document is
-// `actor`; the signature is already checked).
-export async function receiveReply(env: Env, object: unknown, signer: string, actor: Json): Promise<void> {
+// `actor`; the signature is already checked). Returns the news, if there are any.
+export async function receiveReply(env: Env, object: unknown, signer: string, actor: Json): Promise<Message | undefined> {
   const reply = object as Json | null;
   if (!reply || typeof reply !== 'object' || reply.type !== 'Note' || typeof reply.content !== 'string') return;
   if (idOf(reply.attributedTo) !== signer || !sameHost(reply.id, signer)) return;
   // One that's no longer public is as good as deleted.
-  if (!isPublic(reply)) return deleteComment(env, reply.id, signer);
+  if (!isPublic(reply)) {
+    await deleteComment(env, reply.id, signer);
+    return;
+  }
 
   const target = idOf(reply.inReplyTo);
   const feed = await readAsset(env, '/feed.json');
@@ -118,7 +122,7 @@ export async function receiveReply(env: Env, object: unknown, signer: string, ac
   const body = htmlToText(reply.content).replace(/^@janh(@[\w.-]+)?(\s+|$)/i, '');
   if (!body) return; // e.g. just a picture
   const url = asList(reply.url).find((u) => sameHost(u, signer)) as string | undefined;
-  const comment = values({
+  const comment: Comment = {
     id: reply.id,
     source: 'fediverse',
     note: note.url,
@@ -129,14 +133,18 @@ export async function receiveReply(env: Env, object: unknown, signer: string, ac
     text: clean(warning ? `[${warning}]\n\n${body}` : body, MAX_TEXT),
     published: Date.parse(reply.published),
     inbox: actor.inbox,
-  }, Date.now());
-  await env.DB.prepare(
+  };
+  const known = await env.DB.prepare('SELECT 1 FROM comments WHERE id = ?1').bind(reply.id).first();
+  const stored = await env.DB.prepare(
     `INSERT INTO comments (${COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
      ON CONFLICT (id) DO UPDATE SET
        name = ?5, handle = ?6, url = ?7, text = ?8, inbox = ?10, shown = 0, changed_at = ?13
      WHERE author = ?4 AND text <> ?8`,
-  ).bind(...comment).run();
+  ).bind(...values(comment, Date.now())).run();
+  if (stored.meta.changes === 0) return; // nothing new in it
   console.log(`comments: ${reply.id} on ${note.url}`);
+  const who = `${clean(comment.name, MAX_NAME)} (${clean(comment.handle, MAX_NAME)})`;
+  return { id: reply.id, title: known ? `${who} edited a reply` : who, body: comment.text };
 }
 
 // ------------------------------------------------------------------- Bluesky

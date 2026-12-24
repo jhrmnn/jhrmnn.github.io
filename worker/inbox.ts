@@ -5,7 +5,8 @@
 //                            sync sends the posts if the server is new
 //   Undo (of a Follow)    -> remove the follower
 //   Delete (of an actor)  -> remove the follower, their replies and quotes
-//   Create, Update        -> store a reply to a note (comments.ts)
+//   Create, Update        -> store a reply to a note (comments.ts), and tell
+//                            our devices (push.ts)
 //   QuoteRequest          -> approve a quote of a note (quotes.ts)
 //   Delete (of a post)    -> remove the reply or quote
 //
@@ -13,6 +14,7 @@
 
 import { deleteComment, receiveReply } from './comments';
 import { deliverDue, queue } from './delivery';
+import { notify } from './push';
 import { deleteQuote, receiveQuoteRequest } from './quotes';
 import { VerifyError, fetchDocument, verifyRequest } from './httpsig';
 import { AS_CONTEXT, Env, Json, getSelf, idOf } from './types';
@@ -135,7 +137,8 @@ export async function inbox(request: Request, env: Env, ctx: ExecutionContext): 
 
     case 'Create':
     case 'Update': {
-      await receiveReply(env, activity.object, signer, signerDoc);
+      const news = await receiveReply(env, activity.object, signer, signerDoc);
+      if (news) ctx.waitUntil(notify(env, news));
       return accepted();
     }
 

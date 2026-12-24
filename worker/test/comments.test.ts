@@ -4,7 +4,6 @@ import { recordKey } from '../bluesky';
 import { blueskyText, collectBluesky, htmlToText, likesChanged } from '../comments';
 import { deliverDue } from '../delivery';
 import worker, { BlueskyLikes } from '../index';
-import { bytesToB64 } from '../keys';
 import type { Json } from '../types';
 import {
   ALICE,
@@ -14,7 +13,9 @@ import {
   KeyPair,
   SELF,
   World,
+  accessToken as signIn,
   cavageRequest,
+  letIn,
   post,
   resetDb,
   rows,
@@ -23,8 +24,6 @@ import {
 } from './helpers';
 
 const PUBLIC = 'https://www.w3.org/ns/activitystreams#Public';
-const TEAM = 'jan.cloudflareaccess.com';
-const AUD = 'a'.repeat(64);
 const REVIEW = 'https://ap.hrmnn.net/review';
 const NOTE = post('2026-12-01-first', '<p>First', { title: 'First' });
 const REPLY = `${ALICE}/statuses/1`;
@@ -42,10 +41,7 @@ beforeEach(async () => {
   await resetDb();
   world = new World(selfKeys, aliceKeys);
   world.setPosts([NOTE]);
-  world.env.ACCESS_TEAM_DOMAIN = TEAM;
-  world.env.ACCESS_AUD = AUD;
-  const jwk = (await crypto.subtle.exportKey('jwk', accessKeys.publicKey)) as JsonWebKey;
-  world.remote.set(`https://${TEAM}/cdn-cgi/access/certs`, { status: 200, body: { keys: [{ ...jwk, kid: 'k1' }] } });
+  await letIn(world, accessKeys);
   world.install();
 });
 
@@ -79,16 +75,7 @@ async function deliver(type: string, object: unknown): Promise<void> {
   expect((await call(await cavageRequest(aliceKeys.privateKey, ALICE_KEY, activity))).status).toBe(202);
 }
 
-const b64url = (data: string | ArrayBuffer) =>
-  bytesToB64(typeof data === 'string' ? new TextEncoder().encode(data) : data)
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-async function accessToken(claims: Json = {}, key = accessKeys.privateKey): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  const body = { iss: `https://${TEAM}`, aud: [AUD], exp: now + 60, nbf: now, ...claims };
-  const signed = `${b64url(JSON.stringify({ alg: 'RS256', kid: 'k1' }))}.${b64url(JSON.stringify(body))}`;
-  return `${signed}.${b64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(signed)))}`;
-}
+const accessToken = (claims: Json = {}, key?: CryptoKey) => signIn(accessKeys, claims, key);
 
 async function getReview(token?: string): Promise<Response> {
   token ??= await accessToken();
@@ -370,7 +357,7 @@ describe('the page for liking', () => {
     expect(res.status).toBe(200);
     const page = await res.text();
     expect(page).toContain('&lt;script&gt;alert(1)');
-    expect(page).not.toContain('<script');
+    expect(page).not.toContain('<script>');
   });
 
   it('is closed without a valid sign-in', async () => {

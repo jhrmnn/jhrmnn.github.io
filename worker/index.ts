@@ -7,6 +7,7 @@
 //   GET  /janh/comments/<slug>  the replies shown on a note's page  (comments.ts)
 //   GET  /janh/quotes/<id>      approval of a quote                 (quotes.ts)
 //   ...  /review                like replies, behind a sign-in      (review.ts)
+//   ...  /review/push           turn notifications on or off        (push.ts)
 //   GET  /replies/<token>.xml   feed of new replies                 (review.ts)
 //   POST /hooks/github          deploy finished: announce changes   (github.ts)
 //
@@ -62,6 +63,8 @@ export default {
           return request.method === 'POST' ? await githubHook(request, env, ctx) : methodNotAllowed('POST');
         case '/review':
           return reading || request.method === 'POST' ? await review(request, env, ctx) : methodNotAllowed('GET, POST');
+        case '/review/push':
+          return ['POST', 'DELETE'].includes(request.method) ? await review(request, env, ctx) : methodNotAllowed('POST, DELETE');
       }
       const slug = pathname.match(/^\/janh\/comments\/([\w-]+)$/)?.[1];
       if (slug) return reading ? await comments(env, slug) : methodNotAllowed('GET');

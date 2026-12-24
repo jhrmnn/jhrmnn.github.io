@@ -1,0 +1,9 @@
+{
+  "name": "Replies · hrmnn.net",
+  "short_name": "Replies",
+  "start_url": "/review",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "icons": [{ "src": "/janh/profile-pic-web.png", "sizes": "320x320", "type": "image/png" }]
+}
