@@ -144,9 +144,9 @@ export interface Account {
 
 async function call(url: string, init: RequestInit = {}): Promise<Json> {
   const res = await fetch(url, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
     ...init,
     headers: { 'user-agent': USER_AGENT, ...init.headers },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const method = new URL(url).pathname.replace('/xrpc/', '');
   if (!res.ok) throw new Error(`${method}: ${res.status} ${(await res.text()).slice(0, 300)}`);
@@ -171,15 +171,15 @@ export async function readAccount(env: Server): Promise<Account> {
 }
 
 // Ask Bluesky's public API.
-export function appview(method: string, params: ConstructorParameters<typeof URLSearchParams>[0]): Promise<Json> {
-  return call(`${APPVIEW}/xrpc/${method}?${new URLSearchParams(params)}`);
+function appview(method: string, params: ConstructorParameters<typeof URLSearchParams>[0], init?: RequestInit): Promise<Json> {
+  return call(`${APPVIEW}/xrpc/${method}?${new URLSearchParams(params)}`, init);
 }
 
 // Posts as Bluesky shows them, by URI. One it doesn't have is left out.
-export async function shownPosts(uris: string[]): Promise<Map<string, Json>> {
+export async function shownPosts(uris: string[], init?: RequestInit): Promise<Map<string, Json>> {
   const shown = new Map<string, Json>();
   for (let i = 0; i < uris.length; i += 25) {
-    const { posts } = await appview('app.bsky.feed.getPosts', uris.slice(i, i + 25).map((uri) => ['uris', uri]));
+    const { posts } = await appview('app.bsky.feed.getPosts', uris.slice(i, i + 25).map((uri) => ['uris', uri]), init);
     for (const p of posts) shown.set(p.uri, p);
   }
   return shown;

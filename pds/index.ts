@@ -18,13 +18,24 @@ type Env = Parameters<typeof pds.fetch>[1] & {
   COMMENTS: { changed(likes: unknown): Promise<void> }; // BlueskyLikes in worker/index.ts
 };
 
-// The account's latest likes, asked for here rather than over the network, where a
-// Worker can't reach itself.
-async function latestLikes(origin: string, env: Env, ctx: ExecutionContext): Promise<unknown> {
+// The account's likes, newest first, asked for here rather than over the network,
+// where a Worker can't reach itself. All of them, so that taking back an old one is
+// noticed too, up to a limit since CPU time is short on Workers Free.
+const MAX_PAGES = 10; // of 100
+type Page = { records: unknown[]; cursor?: string };
+
+async function latestLikes(origin: string, env: Env, ctx: ExecutionContext): Promise<Page> {
   const query = new URLSearchParams({ repo: env.DID, collection: 'app.bsky.feed.like', limit: '100' });
-  const response = await pds.fetch(new Request(`${origin}/xrpc/com.atproto.repo.listRecords?${query}`), env, ctx);
-  if (!response.ok) throw new Error(`listRecords: ${response.status} ${await response.text()}`);
-  return response.json();
+  const records: unknown[] = [];
+  for (let i = 0; i < MAX_PAGES; i++) {
+    const response = await pds.fetch(new Request(`${origin}/xrpc/com.atproto.repo.listRecords?${query}`), env, ctx);
+    if (!response.ok) throw new Error(`listRecords: ${response.status} ${await response.text()}`);
+    const page = await response.json<Page>();
+    records.push(...page.records);
+    if (!page.cursor) return { records };
+    query.set('cursor', page.cursor);
+  }
+  return { records, cursor: query.get('cursor')! };
 }
 
 export default {

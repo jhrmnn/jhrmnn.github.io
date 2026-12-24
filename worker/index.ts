@@ -11,14 +11,13 @@
 //   POST /hooks/deployed        CI deployed: send what changed      (github.ts)
 //
 // Whatever has to be sent goes through one Durable Object, Sender (sender.ts), which
-// is idle when there's nothing to send. The only thing on a schedule is an hourly
-// check of the comments from Bluesky, which doesn't tell us when a reply is deleted.
+// is idle when there's nothing to send. Nothing runs on a schedule.
 //
 // The Bluesky account's server (pds/) calls BlueskyLikes when the likes there
 // change. Only Workers of this Cloudflare account can.
 
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { type LikesPage, collectBluesky, comments, likesChanged } from './comments';
+import { type LikesPage, comments, likesChanged } from './comments';
 import { deployedHook } from './github';
 import { inbox } from './inbox';
 import { quoteApproval } from './quotes';
@@ -70,9 +69,5 @@ export default {
       return new Response('Internal Server Error', { status: 500 });
     }
     return env.ASSETS.fetch(request);
-  },
-
-  async scheduled(_controller, env, ctx): Promise<void> {
-    ctx.waitUntil(collectBluesky(env).then((report) => console.log(`comments: ${JSON.stringify(report)}`)));
   },
 } satisfies ExportedHandler<Env>;

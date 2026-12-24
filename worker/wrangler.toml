@@ -22,8 +22,8 @@ database_id = "ffbda940-fd7b-4006-bd23-46b575cbba52"
 migrations_dir = "migrations"
 
 [triggers]
-# Only checks the comments from Bluesky (comments.ts).
-crons = ["30 * * * *"]
+# None. Without this line, wrangler would leave earlier ones in place.
+crons = []
 
 # Sends everything that goes out, and sets itself an alarm if something is left to
 # do (sender.ts).

@@ -129,7 +129,7 @@ export class World {
     reactions: new Map<string, Json>(),
     hidden: new Set<string>(),
   };
-  // Replies to them on Bluesky, as in a thread: by URI, `liked` if we like them.
+  // Replies to them on Bluesky, by URI.
   replies = new Map<string, Json>();
   env: Env;
 
@@ -232,12 +232,6 @@ export class World {
   appview(url: URL): Response {
     if (this.bluesky.down) return new Response(null, { status: 503 });
     const repliesTo = (uri: string) => [...this.replies.values()].filter((r) => r.record.reply.parent.uri === uri);
-    if (url.pathname.endsWith('getPostThread')) {
-      const replies = repliesTo(url.searchParams.get('uri')!)
-        .filter((r) => !r.leftOut)
-        .map(({ liked, ...post }) => ({ post, threadContext: liked ? { rootAuthorLike: `at://${DID}/app.bsky.feed.like/${liked}` } : {} }));
-      return Response.json({ thread: { replies: [...replies, { notFound: true }] } });
-    }
     if (url.pathname.endsWith('getPosts')) {
       const found = url.searchParams.getAll('uris').flatMap((uri) => {
         if (this.replies.has(uri)) return [this.replies.get(uri)];

@@ -109,7 +109,7 @@ fit into one run (see Limits), a new follower's server that has yet to process o
 `Accept`, or a run that failed (tried again after a minute, then later and later, up to
 every 12 hours). Sync is idempotent, so running it again sends nothing new.
 
-The one thing on a schedule is the hourly check of Bluesky comments, see below.
+Nothing runs on a schedule.
 
 `GET /janh/followers` returns the follower count only, not the list.
 
@@ -175,8 +175,7 @@ down.
 
 - **Bluesky**: like the reply in the app, as `@jan.hrmnn.net`. The like is stored
   on the account's own server (`pds/`), which sends its latest likes here
-  right away. This Worker also goes through the replies once an hour, to find deleted ones and
-  whatever it missed.
+  right away. If that fails, the next like or unlike makes up for it.
 - **Fediverse**: `@janh` has no app, so there's a page to like posts with, see
   below. A like from another account, e.g. the work one, doesn't count: servers
   tell only the author about it.
@@ -184,13 +183,15 @@ down.
   replies, and nothing is passed on between the networks. Replies without text
   don't show, nor do those by Bluesky accounts that ask not to be shown to people
   who aren't signed in.
-- **Changes**: a reply deleted at the source goes from the page too. One edited
+- **Changes**: a reply deleted at the source goes from the page too. Fediverse
+  servers tell us; Bluesky doesn't, so it's asked whenever somebody opens a note
+  that has comments from there (at most once a minute). One edited
   on the Fediverse is hidden until liked again.
 - **Showing**: a script on the note's page fetches
   `ap.hrmnn.net/janh/comments/<note>`, so there's no build involved.
 
 For Bluesky, run the **Deploy PDS** workflow once (`pds/README.md`), after this Worker
-is deployed. Until then, likes there take up to an hour.
+is deployed. Until then, likes there don't show.
 
 ### Posts from the Fediverse
 
