@@ -69,7 +69,7 @@
   try {
     const res = await fetch(section.dataset.comments);
     const { comments } = await res.json();
-    if (comments.length > 0) section.prepend(element('h2', {}, 'Comments'), ...comments.map(comment));
+    if (comments.length > 0) section.append(element('h2', {}, 'Comments'), ...comments.map(comment));
   } catch (e) {}
 </script>
 

@@ -413,6 +413,11 @@ tr.heading:not(:first-child) td {
     margin-top: 2.5em;
 }
 
+#comments h2 {
+    font-size: 1.1em;
+    margin: 0 0 0.8em 0;
+}
+
 .comment {
     margin-bottom: 1.4em;
     /* Other people's text: keep its line breaks, and break long addresses. */
