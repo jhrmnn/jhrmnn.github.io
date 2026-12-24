@@ -9,18 +9,56 @@ if (navigator.standalone) {
   });
 }
 
-// Get the latest list when coming back to the page, and when a notification
-// arrives meanwhile (review-sw.js).
+// Get the latest list. Returns whether that worked.
 async function refresh() {
   const res = await fetch(location.href, { redirect: 'manual' }).catch(() => null);
-  if (!res) return; // offline
+  if (!res || res.status >= 500) return false; // offline, or a hiccup
   if (!res.ok) return location.reload(); // to sign in again
   const latest = new DOMParser().parseFromString(await res.text(), 'text/html');
   document.querySelector('main').replaceWith(latest.querySelector('main'));
+  return true;
 }
 
+// When coming back to the page, and when a notification arrives meanwhile
+// (review-sw.js).
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refresh());
 navigator.serviceWorker?.addEventListener('message', refresh);
+
+// When pulling down from the top, which iOS has in Safari but not in apps from
+// the Home Screen. The page moving along with the finger is iOS's own.
+if (navigator.standalone) {
+  const hint = document.body.appendChild(document.createElement('div'));
+  hint.id = 'pull';
+  hint.hidden = true;
+  let start = null;
+  const pulled = ({ touches, changedTouches }) => start !== null && touches.length < 2 && changedTouches[0].clientY - start > 120;
+
+  document.addEventListener('touchstart', ({ touches }) => {
+    start = touches.length === 1 && scrollY <= 0 ? touches[0].clientY : null;
+  }, { passive: true });
+  document.addEventListener('touchmove', (event) => {
+    if (start === null) return;
+    hint.hidden = !pulled(event);
+    hint.textContent = 'Let go to refresh';
+  }, { passive: true });
+  document.addEventListener('touchcancel', () => {
+    start = null;
+    hint.hidden = true;
+  });
+  document.addEventListener('touchend', async (event) => {
+    const wanted = pulled(event);
+    start = null;
+    if (!wanted) return;
+    hint.textContent = 'Refreshing…';
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+    const [worked] = await Promise.all([refresh(), pause(500)]); // long enough to see it
+    if (!worked) {
+      hint.textContent = 'Couldn’t refresh';
+      await pause(2000);
+    }
+    hint.hidden = true;
+  });
+}
 
 // The button for notifications. An iPhone only has them once the page is on the
 // Home Screen, which the page says until this finds otherwise.
