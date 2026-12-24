@@ -274,9 +274,7 @@ jobs:
     # Production, two Cloudflare Workers (worker/README.md): ap.hrmnn.net,
     # the ActivityPub documents plus inbox and delivery, after applying any new
     # D1 migrations; and hrmnn.net, the static site. The `production`
-    # environment makes GitHub emit a deployment_status event when this job
-    # succeeds; the repository webhook forwards it to the federation Worker, which
-    # then announces new, edited and removed posts to followers.
+    # environment records the deploys on GitHub. `announce` then has the changes sent.
     if: >-
       !cancelled() &&
       needs.render.result == 'success' &&
@@ -307,17 +305,21 @@ jobs:
       - run: npm ci
       - run: npx wrangler d1 migrations apply hrmnn-net-activitypub --remote -c worker/wrangler.toml
       # Notes first, so the pages that link to them never point at a missing one.
-      - run: npx wrangler deploy -c worker/wrangler.toml
+      # Tagged, so the Worker can tell `announce` whether this version is live yet.
+      - run: npx wrangler deploy -c worker/wrangler.toml --tag ${{ github.run_id }}
       - run: npx wrangler deploy
-  bluesky:
-    # Wait until the Bluesky account has the notes and the profile just deployed,
-    # which the federation Worker sees to once `deploy` succeeds, and fail if
-    # it doesn't get there. A job of its own, since the Worker waits for `deploy`:
-    # by now the site is live, so this is an alarm, not a gate.
+  announce:
+    # Have the federation Worker send new, edited and removed posts to followers and
+    # to Bluesky (worker/github.ts), then wait until the Bluesky account has them,
+    # and fail if it doesn't get there. By now the site is live, so this is an
+    # alarm, not a gate, and it can be re-run on its own.
     if: ${{ !cancelled() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     needs: deploy
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # to prove to the Worker who's asking
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -327,6 +329,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Announce the deploy
+        run: |
+          token="$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://ap.hrmnn.net" | jq -r .value)"
+          # 503 until the version just deployed is live there.
+          curl -sS --fail-with-body --retry 24 --retry-delay 5 --retry-all-errors \
+            -X POST -H "Authorization: Bearer $token" https://ap.hrmnn.net/hooks/deployed
       - run: node worker/check-bluesky.mjs 10
   preview:
     # Per-PR preview of the website: a Workers Preview of the hrmnn-net Worker

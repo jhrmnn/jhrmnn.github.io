@@ -22,10 +22,22 @@ database_id = "ffbda940-fd7b-4006-bd23-46b575cbba52"
 migrations_dir = "migrations"
 
 [triggers]
-# Retries and catch-up only: new posts go out as soon as GitHub reports the
-# deploy (the /hooks/github webhook). The second checks the comments from Bluesky
-# (COMMENTS_CRON in index.ts).
-crons = ["0 * * * *", "30 * * * *"]
+# Only checks the comments from Bluesky (comments.ts).
+crons = ["30 * * * *"]
+
+# Sends everything that goes out, and sets itself an alarm if something is left to
+# do (sender.ts).
+[[durable_objects.bindings]]
+name = "SENDER"
+class_name = "Sender"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Sender"]
+
+# CI tags each version with the run that deployed it (github.ts).
+[version_metadata]
+binding = "VERSION"
 
 [vars]
 # The account the notes are posted to, and its server (pds/).
@@ -40,6 +52,5 @@ enabled = true
 
 # Secrets (set in the dashboard, never here):
 #   AP_PRIVATE_KEY          PKCS#8 PEM of the key whose public half is ap_public.pem
-#   GITHUB_WEBHOOK_SECRET   the secret of the repository's deployment_status webhook
 #   ACCESS_AUD              the audience tag of the Access application for /review; without it, closed
 #   BLUESKY_APP_PASSWORD    an app password of the Bluesky account; without it, no posting there

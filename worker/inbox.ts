@@ -1,8 +1,8 @@
 // POST /inbox. Verifies the HTTP signature, ignores activities it has seen
 // before, and handles the few that change state:
 //
-//   Follow (of us)        -> store the follower, reply with Accept; the next
-//                            sync sends the posts if the server is new
+//   Follow (of us)        -> store the follower, reply with Accept; if the
+//                            server is new, the posts follow (sync.ts)
 //   Undo (of a Follow)    -> remove the follower
 //   Delete (of an actor)  -> remove the follower, their posts and quotes
 //   Create, Update        -> store a post that's for us (posts.ts), and tell
@@ -12,10 +12,11 @@
 //
 // Everything else (likes, boosts) is acknowledged and ignored.
 
-import { deliverDue, queue } from './delivery';
+import { queue } from './delivery';
 import { deletePost, receivePost } from './posts';
 import { notify } from './push';
 import { deleteQuote, receiveQuoteRequest } from './quotes';
+import { wake } from './sender';
 import { VerifyError, fetchDocument, verifyRequest } from './httpsig';
 import { AS_CONTEXT, Env, Json, getSelf, idOf } from './types';
 
@@ -113,7 +114,7 @@ export async function inbox(request: Request, env: Env, ctx: ExecutionContext): 
         ).bind(signer, target, now),
         ...queue(env, [accept], [{ activity: accept.id, inbox: personal }], now),
       ]);
-      ctx.waitUntil(deliverDue(env));
+      ctx.waitUntil(wake(env));
       console.log(`inbox: ${signer} follows`);
       return accepted();
     }

@@ -1,7 +1,7 @@
 import { createExecutionContext, env as testEnv, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deliverDue } from '../delivery';
-import { verifyGitHubSignature } from '../github';
+import { AUDIENCE, ISSUER } from '../github';
 import worker from '../index';
 import { sync } from '../sync';
 import { ACTOR_PATH, type Json } from '../types';
@@ -9,10 +9,10 @@ import {
   ALICE,
   ALICE_INBOX,
   ALICE_KEY,
+  CI_RUN,
   KeyPair,
   REMOTE_SHARED_INBOX,
   SELF,
-  WEBHOOK_SECRET,
   World,
   cavageRequest,
   post,
@@ -21,6 +21,7 @@ import {
   rows,
   rsaKeyPair,
   selfActor,
+  signToken,
   verifyOutbound,
 } from './helpers';
 
@@ -460,46 +461,54 @@ describe('retiring the old account (migration 0002)', () => {
   });
 });
 
-describe('GitHub webhook', () => {
-  async function hook(event: string, payload: Json, secret = WEBHOOK_SECRET): Promise<Response> {
-    const body = JSON.stringify(payload);
-    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body)));
-    const hex = [...mac].map((b) => b.toString(16).padStart(2, '0')).join('');
-    return call(new Request('https://ap.hrmnn.net/hooks/github', {
-      method: 'POST',
-      headers: { 'x-github-event': event, 'x-hub-signature-256': `sha256=${hex}` },
-      body,
-    }));
-  }
-  const deployed = (environment = 'production', state = 'success') => ({
-    deployment_status: { state },
-    deployment: { environment },
-  });
+describe('when CI has deployed', () => {
+  const claims = {
+    iss: ISSUER,
+    aud: AUDIENCE,
+    repository: 'jhrmnn/jhrmnn.github.io',
+    ref: 'refs/heads/main',
+    run_id: CI_RUN,
+  };
+  const announce = (token?: string) => call(new Request('https://ap.hrmnn.net/hooks/deployed', {
+    method: 'POST',
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  }));
 
-  it('rejects a bad signature', async () => {
-    expect((await hook('ping', {}, 'wrong')).status).toBe(401);
-    expect(await verifyGitHubSignature(WEBHOOK_SECRET, '{}', 'sha256=zz')).toBe(false);
-  });
-
-  it('answers ping', async () => {
-    expect((await hook('ping', { zen: 'x' })).status).toBe(200);
-  });
-
-  it('syncs and delivers when production is deployed', async () => {
+  beforeEach(async () => {
     world.setPosts([]);
     await addFollower(ALICE, REMOTE_SHARED_INBOX);
     await sync(world.env);
     await deliverDue(world.env);
     world.sent = [];
-    world.setPosts([post('2026-12-06-hooked', '<p>Hooked')]);
+    world.setPosts([post('2026-12-06-new', '<p>New')]);
+    // Any key will do for GitHub's.
+    const jwk = (await crypto.subtle.exportKey('jwk', aliceKeys.publicKey)) as JsonWebKey;
+    world.remote.set(`${ISSUER}/.well-known/jwks`, { status: 200, body: { keys: [{ ...jwk, kid: 'k1' }] } });
+  });
 
-    expect((await hook('deployment_status', deployed('preview'))).status).toBe(204);
-    expect((await hook('deployment_status', deployed('production', 'in_progress'))).status).toBe(204);
-    expect(world.sent).toHaveLength(0);
-
-    expect((await hook('deployment_status', deployed())).status).toBe(202);
+  it('sends what changed', async () => {
+    expect((await announce(await signToken(claims, aliceKeys.privateKey))).status).toBe(202);
     expect(world.sent.map((s) => s.body.type)).toEqual(['Create']);
+  });
+
+  it('waits until that version is live', async () => {
+    expect((await announce(await signToken({ ...claims, run_id: '124' }, aliceKeys.privateKey))).status).toBe(503);
+    expect(world.sent).toEqual([]);
+  });
+
+  it('listens only to this repository’s main branch', async () => {
+    expect((await announce()).status).toBe(401);
+    expect((await announce(await signToken(claims, malloryKeys.privateKey))).status).toBe(401);
+    for (const other of [
+      { repository: 'mallory/jhrmnn.github.io' },
+      { ref: 'refs/pull/1/merge' },
+      { aud: 'https://github.com/jhrmnn' },
+      { iss: 'https://evil.example' },
+      { exp: 1 },
+    ]) {
+      expect((await announce(await signToken({ ...claims, ...other }, aliceKeys.privateKey))).status).toBe(401);
+    }
+    expect(world.sent).toEqual([]);
   });
 });
 

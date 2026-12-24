@@ -14,8 +14,8 @@ const CHUNK = 10; // sent and recorded together
 // Mastodon sorts a profile by when it has processed each post, a few seconds
 // give or take, so an inbox gets a pause after every new one.
 const CREATE_GAP_MS = 3000;
-// How long a run may take. After a webhook, Workers get 30 seconds.
-const BUDGET_MS = 20_000;
+// How long a run may take. An alarm (sender.ts) gets 15 minutes.
+const BUDGET_MS = 5 * 60 * 1000;
 
 export function backoffMs(attempts: number): number {
   return Math.min(60_000 * 2 ** Math.max(0, attempts - 1), MAX_BACKOFF_MS);
@@ -128,7 +128,8 @@ async function deliverChunk(
 ): Promise<{ report: DeliveryReport; claimed: number; postponed: number }> {
   const now = Date.now();
   // Claim atomically: one UPDATE moves the rows' next_at forward, so an
-  // overlapping run (webhook and cron at once) can't pick the same rows.
+  // overlapping run can't pick the same rows, and one that's cut off leaves them
+  // to be sent again.
   const { results: claimed } = await env.DB.prepare(
     `UPDATE deliveries SET next_at = ?1, attempts = attempts + 1
      WHERE rowid IN (SELECT rowid FROM deliveries WHERE next_at <= ?2 ORDER BY next_at, rowid LIMIT ?3)
@@ -188,6 +189,11 @@ async function deliverChunk(
   }
   await env.DB.batch(updates);
   return { report, claimed: claimed.length, postponed: postponed.length };
+}
+
+// When the next delivery is due, if there are any.
+export async function nextDelivery(env: Env): Promise<number | null> {
+  return env.DB.prepare('SELECT min(next_at) AS at FROM deliveries').first<number>('at');
 }
 
 // Housekeeping: forget sent activities and old inbox ids.

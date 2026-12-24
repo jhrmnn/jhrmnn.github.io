@@ -250,7 +250,7 @@ describe('replies from Bluesky', () => {
     world.replies.set(REPLY_URI, bskyReply(REPLY_URI, uri, { liked: '3k1' }));
   });
 
-  it('are collected by their own cron if liked, without replies to replies', async () => {
+  it('are collected every hour if liked, without replies to replies', async () => {
     const nested = `at://${BOB}/app.bsky.feed.post/r2`;
     const other = `at://${BOB}/app.bsky.feed.post/r3`;
     world.replies.set(nested, bskyReply(nested, REPLY_URI, { liked: '3k1' }));
