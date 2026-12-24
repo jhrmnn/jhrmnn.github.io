@@ -4,35 +4,22 @@
 //   GET  /review                  the replies, with buttons (behind Access)
 //   POST /review                  like or unlike one
 //   ...  /review/push             turn notifications on or off (push.ts)
-//   GET  /replies/<token>.xml     RSS of new replies, for a feed reader
 //
 // The page can be added to a phone's Home Screen, where it's an app that gets
 // notifications. What runs in the browser for that is in review-app/, which the
 // build puts next to the other static files.
-//
-// A feed reader can't sign in, so the feed's address is the secret. It can only
-// be read: the page needs the sign-in.
 
 import { allowedByAccess } from './access';
 import type { Comment } from './comments';
 import { deliverDue, queue } from './delivery';
-import { hexToBytes, hmacKey } from './github';
-import { toHex } from './keys';
 import { changeSubscription, pushKey } from './push';
 import { AS_CONTEXT, Env, Json, getSelf, readAsset } from './types';
-
-const FEED_PURPOSE = new TextEncoder().encode('feed of replies');
 
 type Row = Comment & { inbox: string; like_id: string | null; shown: number; changed_at: number };
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => ESCAPES[c]);
 const slugOf = (note: string) => new URL(note).pathname.split('/').at(-2);
-
-async function feedToken(env: Env): Promise<string> {
-  // Derived, so that it isn't one more secret to set up.
-  return toHex(new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(env.GITHUB_WEBHOOK_SECRET), FEED_PURPOSE)));
-}
 
 function replyHtml(c: Row, titles: Map<string, string>): string {
   const button = (like: number, label: string) => `<button name="like" value="${like}">${label}</button>`;
@@ -50,11 +37,10 @@ ${actions}</form>
 </article>`;
 }
 
-async function reviewPage(env: Env, origin: string): Promise<Response> {
-  const [{ results }, feed, token, key] = await Promise.all([
+async function reviewPage(env: Env): Promise<Response> {
+  const [{ results }, feed, key] = await Promise.all([
     env.DB.prepare("SELECT * FROM comments WHERE source = 'fediverse' ORDER BY changed_at DESC LIMIT 200").all<Row>(),
     readAsset(env, '/feed.json'),
-    feedToken(env),
     pushKey(env),
   ]);
   const titles = new Map<string, string>(
@@ -78,7 +64,6 @@ button { font: inherit; padding: .3em 1em }
 <p>Liking one as @janh also shows it under the note. Like replies on Bluesky in its app.</p>
 <p id="push" data-key="${key}"><button hidden></button> <span>To get notifications on an iPhone, add this page to the Home Screen and open it from there.</span></p>
 ${results.map((c) => replyHtml(c, titles)).join('\n') || '<p>None yet.</p>'}
-<p><a href="${origin}/replies/${token}.xml">RSS feed of new replies</a> (keep its address private)</p>
 `;
   return new Response(html, {
     headers: {
@@ -126,7 +111,7 @@ async function unlike(env: Env, c: Row, now: number): Promise<D1PreparedStatemen
 export async function review(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   if (!(await allowedByAccess(request, env))) return new Response('Forbidden', { status: 403 });
   const { origin, pathname } = new URL(request.url);
-  if (request.method === 'GET' || request.method === 'HEAD') return reviewPage(env, origin);
+  if (request.method === 'GET' || request.method === 'HEAD') return reviewPage(env);
 
   // The sign-in is a cookie, so make sure it's our own page that's asking.
   if (request.headers.get('origin') !== origin) return new Response('Forbidden', { status: 403 });
@@ -144,31 +129,4 @@ export async function review(request: Request, env: Env, ctx: ExecutionContext):
     ctx.waitUntil(deliverDue(env));
   }
   return new Response(null, { status: 303, headers: { location: `${origin}/review` } });
-}
-
-export async function repliesFeed(env: Env, origin: string, token: string): Promise<Response> {
-  const mac = hexToBytes(token);
-  const valid = mac && env.GITHUB_WEBHOOK_SECRET
-    && (await crypto.subtle.verify('HMAC', await hmacKey(env.GITHUB_WEBHOOK_SECRET), mac, FEED_PURPOSE));
-  if (!valid) return new Response('Not Found', { status: 404 });
-
-  const { results } = await env.DB.prepare(
-    "SELECT * FROM comments WHERE source = 'fediverse' ORDER BY changed_at DESC LIMIT 50",
-  ).all<Row>();
-  const items = results.map((c) => `<item>
-<title>${esc(`${c.name} (${c.handle}) on ${slugOf(c.note)}`)}</title>
-<link>${origin}/review</link>
-<guid isPermaLink="false">${esc(`${c.id}#${c.changed_at}`)}</guid>
-<pubDate>${new Date(c.changed_at).toUTCString()}</pubDate>
-<description>${esc(esc(c.text).replace(/\n/g, '<br>'))}</description>
-</item>`);
-  const xml = `<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0"><channel><title>Replies on the Fediverse · hrmnn.net</title><link>${origin}/review</link>
-<description>Replies to the notes, to like and show on the site.</description>
-${items.join('\n')}
-</channel></rss>
-`;
-  return new Response(xml, {
-    headers: { 'content-type': 'application/rss+xml; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' },
-  });
 }

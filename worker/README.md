@@ -170,8 +170,7 @@ down.
   whatever it missed.
 - **Fediverse**: `@janh` has no app, so <https://ap.hrmnn.net/review>, behind a
   Cloudflare Access sign-in, lists the replies with a button that sends their
-  author a real Like. New replies can come as notifications, see below, or
-  through a private RSS feed. A like
+  author a real Like. New replies can come as notifications, see below. A like
   from another account, e.g. the work one, doesn't count: servers tell only the
   author about it.
 - **What counts**: only public replies directly to a note, not replies to
@@ -197,9 +196,7 @@ For the Fediverse, add the sign-in; until then the page is closed, and replies w
    Audience (AUD) Tag* (under its additional settings). The team's domain is
    `ACCESS_TEAM_DOMAIN` in `worker/wrangler.toml`; keep it in step if you rename
    the team.
-4. Open <https://ap.hrmnn.net/review> and sign in. The feed is linked at the
-   bottom. Its address is derived from `GITHUB_WEBHOOK_SECRET`, so
-   changing that secret changes the address.
+4. Open <https://ap.hrmnn.net/review> and sign in.
 
 For notifications on an iPhone, open the page in Safari, choose Share → *Add to
 Home Screen*, open it from there, sign in, and tap *Turn on notifications*. The

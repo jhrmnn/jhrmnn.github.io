@@ -381,11 +381,4 @@ describe('the page for liking', () => {
     expect(await stored()).toEqual([{ id: REPLY, shown: 0 }]);
     expect(world.sent).toEqual([]);
   });
-
-  it('has a feed of new replies, at a secret address', async () => {
-    const [feedUrl] = (await (await getReview()).text()).match(/https:\/\/ap\.hrmnn\.net\/replies\/\w+\.xml/)!;
-    const xml = await (await call(new Request(feedUrl))).text();
-    expect(xml).toContain('Alice (@alice@remote.example) on 2026-12-01-first');
-    expect((await call(new Request(`https://ap.hrmnn.net/replies/${'0'.repeat(64)}.xml`))).status).toBe(404);
-  });
 });
