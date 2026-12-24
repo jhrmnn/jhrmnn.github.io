@@ -8,7 +8,6 @@
 //   GET  /janh/quotes/<id>      approval of a quote                 (quotes.ts)
 //   ...  /review                like replies, behind a sign-in      (review.ts)
 //   ...  /review/push           turn notifications on or off        (push.ts)
-//   GET  /replies/<token>.xml   feed of new replies                 (review.ts)
 //   POST /hooks/github          deploy finished: announce changes   (github.ts)
 //
 // The hourly cron trigger retries failed deliveries and re-runs the
@@ -25,7 +24,7 @@ import { prune } from './delivery';
 import { githubHook, runSync } from './github';
 import { inbox } from './inbox';
 import { quoteApproval } from './quotes';
-import { repliesFeed, review } from './review';
+import { review } from './review';
 import { AS_CONTEXT, Env, apJson, getSelf } from './types';
 
 const COMMENTS_CRON = '30 * * * *'; // as in wrangler.toml
@@ -51,7 +50,7 @@ export class BlueskyLikes extends WorkerEntrypoint<Env> {
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
-    const { pathname, origin } = new URL(request.url);
+    const { pathname } = new URL(request.url);
     const reading = request.method === 'GET' || request.method === 'HEAD';
     try {
       switch (pathname) {
@@ -70,8 +69,6 @@ export default {
       if (slug) return reading ? await comments(env, slug) : methodNotAllowed('GET');
       const quote = pathname.match(/^\/janh\/quotes\/([0-9a-f]+)$/)?.[1];
       if (quote) return reading ? await quoteApproval(env, quote) : methodNotAllowed('GET');
-      const token = pathname.match(/^\/replies\/([0-9a-f]+)\.xml$/)?.[1];
-      if (token) return reading ? await repliesFeed(env, origin, token) : methodNotAllowed('GET');
     } catch (e) {
       console.log(`error handling ${request.method} ${pathname}: ${(e as Error).stack}`);
       return new Response('Internal Server Error', { status: 500 });

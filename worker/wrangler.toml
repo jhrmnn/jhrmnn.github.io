@@ -13,7 +13,7 @@ routes = [{ pattern = "ap.hrmnn.net", custom_domain = true }]
 directory = "../_ap"
 binding = "ASSETS"
 # Everything is a static file except these, which reach the Worker first.
-run_worker_first = ["/inbox", "/janh/followers", "/janh/comments/*", "/janh/quotes/*", "/review", "/review/push", "/replies/*", "/hooks/*"]
+run_worker_first = ["/inbox", "/janh/followers", "/janh/comments/*", "/janh/quotes/*", "/review", "/review/push", "/hooks/*"]
 
 [[d1_databases]]
 binding = "DB"

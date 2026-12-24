@@ -10,12 +10,12 @@ import { Env } from './types';
 
 const ENVIRONMENT = 'production';
 
-export function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null {
+function hexToBytes(hex: string): Uint8Array<ArrayBuffer> | null {
   if (!/^([0-9a-f]{2})+$/i.test(hex)) return null;
   return new Uint8Array(hex.match(/../g)!.map((h) => parseInt(h, 16)));
 }
 
-export function hmacKey(secret: string): Promise<CryptoKey> {
+function hmacKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
