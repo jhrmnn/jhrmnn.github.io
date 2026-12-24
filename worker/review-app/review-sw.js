@@ -4,8 +4,13 @@
 
 self.addEventListener('push', (event) => {
   const { title, body, tag } = event.data.json();
-  // A newer version of the same reply replaces the older one.
-  event.waitUntil(self.registration.showNotification(title, { body, tag, icon: '/janh/profile-pic-web.png' }));
+  event.waitUntil(Promise.all([
+    // A newer version of the same post replaces the older one.
+    self.registration.showNotification(title, { body, tag, icon: '/janh/profile-pic-web.png' }),
+    // If the page is open, have it refresh.
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      .then((pages) => pages.forEach((page) => page.postMessage('new'))),
+  ]));
 });
 
 self.addEventListener('notificationclick', (event) => {

@@ -9,6 +9,19 @@ if (navigator.standalone) {
   });
 }
 
+// Get the latest list when coming back to the page, and when a notification
+// arrives meanwhile (review-sw.js).
+async function refresh() {
+  const res = await fetch(location.href, { redirect: 'manual' }).catch(() => null);
+  if (!res) return; // offline
+  if (!res.ok) return location.reload(); // to sign in again
+  const latest = new DOMParser().parseFromString(await res.text(), 'text/html');
+  document.querySelector('main').replaceWith(latest.querySelector('main'));
+}
+
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refresh());
+navigator.serviceWorker?.addEventListener('message', refresh);
+
 // The button for notifications. An iPhone only has them once the page is on the
 // Home Screen, which the page says until this finds otherwise.
 
