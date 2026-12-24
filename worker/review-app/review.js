@@ -9,18 +9,22 @@ if (navigator.standalone) {
   });
 }
 
-// Get the latest list when coming back to the page, and when a notification
-// arrives meanwhile (review-sw.js).
+// Keep the list up to date while the page is on screen: on coming back to it,
+// when a notification arrives (review-sw.js), and every few seconds, since e.g.
+// a deleted post comes without one.
 async function refresh() {
+  if (document.visibilityState !== 'visible') return;
   const res = await fetch(location.href, { redirect: 'manual' }).catch(() => null);
-  if (!res) return; // offline
+  if (!res || res.status >= 500) return; // offline, or a hiccup
   if (!res.ok) return location.reload(); // to sign in again
-  const latest = new DOMParser().parseFromString(await res.text(), 'text/html');
-  document.querySelector('main').replaceWith(latest.querySelector('main'));
+  const latest = new DOMParser().parseFromString(await res.text(), 'text/html').querySelector('main');
+  const main = document.querySelector('main');
+  if (main.innerHTML !== latest.innerHTML) main.replaceWith(latest);
 }
 
-document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refresh());
+document.addEventListener('visibilitychange', refresh);
 navigator.serviceWorker?.addEventListener('message', refresh);
+setInterval(refresh, 5000);
 
 // The button for notifications. An iPhone only has them once the page is on the
 // Home Screen, which the page says until this finds otherwise.
